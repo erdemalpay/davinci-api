@@ -43,6 +43,7 @@ import { Visit } from '../visit/visit.schema';
 import { GameplayTime } from '../gameplaytime/gameplaytime.schema';
 import { Middleman } from '../middleman/middleman.schema';
 import { cafeHour, cafeToday } from 'src/utils/cafeTime';
+import { breakStartLockKey, withKeyedLock } from 'src/utils/keyedLock';
 
 // Summary keys for the non-break states.
 export const STATE_EXPLAINING = 'EXPLAINING';
@@ -155,6 +156,14 @@ export class BreakService {
   }
 
   async create(createBreakDto: CreateBreakDto): Promise<Break> {
+    // One start at a time per person: a double tap used to pass the active
+    // break check twice and open two identical records.
+    return withKeyedLock(breakStartLockKey(createBreakDto.user), () =>
+      this.createUnlocked(createBreakDto),
+    );
+  }
+
+  private async createUnlocked(createBreakDto: CreateBreakDto): Promise<Break> {
     return wrapHttpException(async () => {
       const assignedCall = await this.buttonCallModel.exists({
         assignedTo: createBreakDto.user,
@@ -392,7 +401,10 @@ export class BreakService {
         );
         if (duration > 0) {
           const key = `${breakRecord.user}-${breakRecord.date}`;
-          dailyDurationMap.set(key, (dailyDurationMap.get(key) || 0) + duration);
+          dailyDurationMap.set(
+            key,
+            (dailyDurationMap.get(key) || 0) + duration,
+          );
         }
         return { ...breakRecord, duration };
       });
