@@ -81,6 +81,7 @@ import {
 } from './dto/create-buttonCall.dto';
 import { ButtonCall } from './schemas/buttonCall.schema';
 import { cafeHour, cafeStartOfToday, cafeToday } from 'src/utils/cafeTime';
+import { breakStartLockKey, withKeyedLock } from 'src/utils/keyedLock';
 
 // Who can get which call, in tiers (lower tiers are asked first).
 //
@@ -1322,14 +1323,6 @@ export class ButtonCallAssignmentService {
       return;
     }
     const date = today();
-    const alreadyBusy = await this.breakModel.exists({
-      user: user._id,
-      date,
-      finishHour: { $exists: false },
-    });
-    if (alreadyBusy) {
-      return;
-    }
     const breakRecord = {
       user: user._id,
       location: call.location,
@@ -1338,7 +1331,26 @@ export class ButtonCallAssignmentService {
       type,
       ...(type === BreakTypeEnum.OTHER && { note: dto.note?.trim() }),
     };
-    await this.breakModel.create(breakRecord);
+    // Same lock as BreakService.create, so a busy state from a decline and
+    // one from the busy button can't both be opened.
+    const created = await withKeyedLock(
+      breakStartLockKey(user._id),
+      async () => {
+        const alreadyBusy = await this.breakModel.exists({
+          user: user._id,
+          date,
+          finishHour: { $exists: false },
+        });
+        if (alreadyBusy) {
+          return false;
+        }
+        await this.breakModel.create(breakRecord);
+        return true;
+      },
+    );
+    if (!created) {
+      return;
+    }
     this.websocketGateway.emitBreakChanged();
     // Activity log and the concurrent break warning, as for any break.
     const event: BusyStateStartedEvent = {
