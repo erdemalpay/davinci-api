@@ -1,4 +1,5 @@
 import { RoleEnum } from '../user/user.dto';
+import { cafeHour } from 'src/utils/cafeTime';
 import { hourToSeconds } from './buttonCall.assignment';
 import { ButtonCallAssignmentService } from './buttonCall.assignment.service';
 import { DeclineReasonEnum } from './dto/create-buttonCall.dto';
@@ -1263,6 +1264,184 @@ describe('ButtonCallAssignmentService upstairs duty and middleman', () => {
           '20:00:00',
         ),
       ).toBe('kadir');
+    });
+  });
+});
+
+describe('ButtonCallAssignmentService game specialist', () => {
+  const date = '2026-11-29';
+  const location = 2;
+
+  const gm = (id: string, gameCount: number) => ({
+    _id: id,
+    userGames: Array.from({ length: gameCount }, (_, i) => ({ game: i + 1 })),
+  });
+
+  it('marks who knows far more games than the others in the cafe', async () => {
+    const users = [gm('kagan', 249), gm('can', 110), gm('sarp', 64)];
+    const service = new ButtonCallAssignmentService(
+      model([]) as never,
+      model(
+        users.map((u) => ({ user: u._id, startHour: '10:00:00' })),
+      ) as never,
+      model(users) as never,
+      model([]) as never,
+      model([]) as never,
+      model([]) as never,
+      model([]) as never,
+      model([], null) as never,
+      model([]) as never,
+      { emitButtonCallChanged: jest.fn() } as never,
+      model([], null) as never,
+      { exists: jest.fn(async () => null) } as never,
+      model([]) as never,
+      { emit: jest.fn() } as never,
+      { findOne: () => ({ lean: async () => null }) } as never,
+    );
+
+    const candidates = await service.findCandidates(
+      location,
+      date,
+      '12:00:00',
+      [],
+    );
+
+    expect(
+      Object.fromEntries(candidates.map((c) => [c.userId, c.isGameSpecialist])),
+    ).toEqual({ kagan: true, can: false, sarp: false });
+  });
+
+  describe('upstairs duty', () => {
+    const candidate = (userId: string, isGameSpecialist = false) => ({
+      userId,
+      role: RoleEnum.GAMEMASTER,
+      knownGames: new Set<number>(),
+      lastActivity: 0,
+      gameplayCountToday: 0,
+      recentRate: 0,
+      isServiceStaff: false,
+      tier: 0,
+      isGameSpecialist,
+    });
+
+    function build({
+      duty = null as unknown,
+      free = [] as ReturnType<typeof candidate>[],
+      specialists = ['kagan'],
+    }) {
+      const ids = ['kagan', 'can', 'sarp'];
+      const upstairsDutyModel = {
+        ...model([], duty),
+        updateOne: jest.fn(async () => ({ modifiedCount: 1 })),
+        create: jest.fn(async (doc: unknown) => doc),
+      };
+      const userModel = {
+        find: jest.fn((filter: { noUpstairsDuty?: boolean }) =>
+          query(filter.noUpstairsDuty ? [] : ids.map((id) => ({ _id: id }))),
+        ),
+      };
+      const service = new ButtonCallAssignmentService(
+        model([]) as never,
+        model([]) as never,
+        userModel as never,
+        model([]) as never,
+        model([]) as never,
+        model([]) as never,
+        model([]) as never,
+        model([]) as never,
+        model([]) as never,
+        {
+          emitButtonCallChanged: jest.fn(),
+          emitUpstairsDutyChanged: jest.fn(),
+        } as never,
+        model([], null) as never,
+        model([]) as never,
+        upstairsDutyModel as never,
+        { emit: jest.fn() } as never,
+        { findOne: () => ({ lean: async () => null }) } as never,
+      );
+      const s = service as any;
+      jest
+        .spyOn(s, 'findCheckInByUser')
+        .mockResolvedValue(new Map(ids.map((id) => [id, '10:00:00'])));
+      jest.spyOn(s, 'findShiftSlots').mockResolvedValue({ slots: [] });
+      jest.spyOn(s, 'findMiddlemanIds').mockResolvedValue([]);
+      jest.spyOn(s, 'countUpstairsTables').mockResolvedValue(8);
+      jest.spyOn(s, 'findCandidates').mockResolvedValue(free);
+      jest
+        .spyOn(s, 'findGameSpecialistIds')
+        .mockResolvedValue(new Set(specialists));
+      jest
+        .spyOn(s, 'handleStaffAvailabilityChanged')
+        .mockReturnValue(undefined);
+      return { s, upstairsDutyModel };
+    }
+
+    it('starts with someone other than the game specialist', async () => {
+      const { s, upstairsDutyModel } = build({
+        free: [candidate('kagan', true), candidate('can')],
+      });
+
+      await s.updateUpstairsDuty(location, date);
+
+      expect(upstairsDutyModel.create).toHaveBeenCalledWith(
+        expect.objectContaining({ user: 'can' }),
+      );
+    });
+
+    it('gives it to the game specialist when nobody else is free', async () => {
+      const { s, upstairsDutyModel } = build({
+        free: [candidate('kagan', true)],
+      });
+
+      await s.updateUpstairsDuty(location, date);
+
+      expect(upstairsDutyModel.create).toHaveBeenCalledWith(
+        expect.objectContaining({ user: 'kagan' }),
+      );
+    });
+
+    it('takes it back from the game specialist as soon as someone is free', async () => {
+      const { s, upstairsDutyModel } = build({
+        duty: { _id: 7, user: 'kagan', startHour: cafeHour(false) },
+        free: [candidate('sarp')],
+      });
+
+      await s.updateUpstairsDuty(location, date);
+
+      expect(upstairsDutyModel.updateOne).toHaveBeenCalled();
+      expect(upstairsDutyModel.create).toHaveBeenCalledWith(
+        expect.objectContaining({ user: 'sarp' }),
+      );
+    });
+
+    it('leaves it with a game specialist who took it themselves', async () => {
+      const { s, upstairsDutyModel } = build({
+        duty: {
+          _id: 7,
+          user: 'kagan',
+          startHour: '08:00:00',
+          takenOver: true,
+        },
+        free: [candidate('sarp')],
+      });
+
+      await s.updateUpstairsDuty(location, date);
+
+      expect(upstairsDutyModel.updateOne).not.toHaveBeenCalled();
+      expect(upstairsDutyModel.create).not.toHaveBeenCalled();
+    });
+
+    it("doesn't rotate it to the game specialist", async () => {
+      const { s, upstairsDutyModel } = build({
+        duty: { _id: 7, user: 'can', startHour: '08:00:00' },
+        free: [candidate('kagan', true)],
+      });
+
+      await s.updateUpstairsDuty(location, date);
+
+      expect(upstairsDutyModel.updateOne).not.toHaveBeenCalled();
+      expect(upstairsDutyModel.create).not.toHaveBeenCalled();
     });
   });
 });

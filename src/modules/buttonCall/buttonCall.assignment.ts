@@ -26,6 +26,39 @@ export interface AssignmentCandidate {
   // nobody in the lower ones can take it. 0 by default.
   tier?: number;
   role?: number;
+  // Knows far more games than the others in the cafe today (see
+  // findGameSpecialists): games others know go to them first.
+  isGameSpecialist?: boolean;
+}
+
+// Someone knowing at least this much more than the average of the others in
+// the cafe today (30%) is the day's game specialist.
+export const GAME_SPECIALIST_ABOVE_AVERAGE = 0.3;
+
+// The day's game specialists: whoever knows at least 30% more games than
+// the average of everyone else. Needs at least two people to compare.
+export function findGameSpecialists(
+  knownGameCounts: Map<string, number>,
+): Set<string> {
+  const specialists = new Set<string>();
+  if (knownGameCounts.size < 2) return specialists;
+  for (const [userId, count] of knownGameCounts) {
+    const others = [...knownGameCounts]
+      .filter(([id]) => id !== userId)
+      .map(([, c]) => c);
+    const average = others.reduce((sum, c) => sum + c, 0) / others.length;
+    if (count > 0 && count >= (1 + GAME_SPECIALIST_ABOVE_AVERAGE) * average) {
+      specialists.add(userId);
+    }
+  }
+  return specialists;
+}
+
+// The day's game specialist is kept free for the games only they know:
+// anyone else who can take the call goes first.
+export function sparingSpecialists(candidates: AssignmentCandidate[]) {
+  const others = candidates.filter((c) => !c.isGameSpecialist);
+  return others.length > 0 ? others : candidates;
 }
 
 export interface AssignmentRequest {
@@ -124,14 +157,15 @@ export function pickAssignee(
   ) {
     const knowers = candidates.filter((c) => c.knownGames.has(game));
     if (knowers.length > 0) {
-      return best(knowers).userId;
+      return best(sparingSpecialists(knowers)).userId;
     }
     // An explanation or a question about a game only goes to someone who
     // knows the game; the call waits in line until one of them is free.
     return undefined;
   }
 
-  return best(candidates).userId;
+  // Recommendations and calls without a game: the specialist comes last.
+  return best(sparingSpecialists(candidates)).userId;
 }
 
 // Picks tier by tier with the same rules in each (e.g. a requested
