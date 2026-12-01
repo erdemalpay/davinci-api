@@ -17,7 +17,8 @@ export type ShipmentSkipReason =
   | 'CANCELLED'
   | 'ALREADY_SHIPPED'
   | 'PICK_UP'
-  | 'HAS_SHIPMENT';
+  | 'HAS_SHIPMENT'
+  | 'NO_ARRIVED_ITEM';
 
 export type ShipmentSkip = { orderId: number; reason: ShipmentSkipReason };
 
