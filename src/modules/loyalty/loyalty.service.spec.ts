@@ -1,5 +1,5 @@
 import { HttpException, Logger } from '@nestjs/common';
-import { LoyaltyService, pointsFor } from './loyalty.service';
+import { LoyaltyService, pointsFor, rateFor } from './loyalty.service';
 import { LoyaltyCouponStatus, LoyaltyTransactionType } from './loyalty.schema';
 
 jest.mock('../shopify/shopify.service', () => ({
@@ -370,5 +370,74 @@ describe('LoyaltyService.markCouponsUsed', () => {
         }),
       },
     );
+  });
+});
+
+const tiers = [
+  { minSpend: 5000, rate: 2 },
+  { minSpend: 0, rate: 1 },
+  { minSpend: 40000, rate: 5 },
+];
+
+describe('rateFor', () => {
+  it('picks the highest tier reached by the paid amount', () => {
+    expect(rateFor({ tiers } as never, 0)).toBe(1);
+    expect(rateFor({ tiers } as never, 4999.99)).toBe(1);
+    expect(rateFor({ tiers } as never, 5000)).toBe(2);
+    expect(rateFor({ tiers } as never, 120000)).toBe(5);
+  });
+
+  it('uses the flat rate without tiers', () => {
+    expect(rateFor({ tiers: [], earnRate: 3 } as never, 99999)).toBe(3);
+  });
+});
+
+describe('LoyaltyService.earnForOrder with tiers', () => {
+  const account = { _id: 1, shopifyCustomerId: '777', balance: 0 };
+  const standing = (tags: string[], amounts: string[]) =>
+    jest.fn().mockResolvedValue({
+      customer: {
+        tags,
+        orders: {
+          pageInfo: { hasNextPage: false, endCursor: null },
+          nodes: [
+            ...amounts.map((amount) => ({
+              currentSubtotalPriceSet: { shopMoney: { amount } },
+            })),
+            // Cancelled and cafe orders don't count toward the tier.
+            {
+              cancelledAt: '2026-11-01T00:00:00Z',
+              currentSubtotalPriceSet: { shopMoney: { amount: '90000' } },
+            },
+            {
+              sourceName: 'pos',
+              currentSubtotalPriceSet: { shopMoney: { amount: '90000' } },
+            },
+          ],
+        },
+      },
+    });
+
+  it('earns the rate of the tier the paid amount reaches', async () => {
+    const { service, transactionModel } = setup({
+      account,
+      settings: { tiers, excludedCustomerTag: 'kurumsal' } as never,
+      graphql: standing([], ['3000', '2500']),
+    });
+
+    await service.earnForOrder(order());
+
+    expect(transactionModel.saved[0]).toMatchObject({ change: 25, rate: 2 });
+  });
+
+  it('gives nothing to a customer tagged corporate', async () => {
+    const { service, accountModel } = setup({
+      account,
+      settings: { tiers, excludedCustomerTag: 'kurumsal' } as never,
+      graphql: standing(['VIP', 'Kurumsal'], ['60000']),
+    });
+
+    expect(await service.earnForOrder(order())).toBeNull();
+    expect(accountModel.findOneAndUpdate).not.toHaveBeenCalled();
   });
 });
