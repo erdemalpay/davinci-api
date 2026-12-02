@@ -3,6 +3,9 @@ import { LoyaltyCouponStatus, LoyaltyTransactionType } from './loyalty.schema';
 export class UpdateLoyaltySettingsDto {
   isActive?: boolean;
   earnRate?: number;
+  tiers?: { minSpend: number; rate: number }[];
+  tierWindowDays?: number;
+  excludedCustomerTag?: string;
   couponValidityDays?: number;
   minRedeemPoints?: number;
 }
@@ -36,4 +39,8 @@ export class LoyaltyCouponFilter {
   page?: number;
   limit?: number;
   status?: LoyaltyCouponStatus;
+}
+
+export class SetCorporateDto {
+  isCorporate: boolean;
 }

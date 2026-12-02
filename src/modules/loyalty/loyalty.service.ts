@@ -26,6 +26,7 @@ import {
   LoyaltyCouponStatus,
   LoyaltySettings,
   LoyaltyTransaction,
+  LoyaltyTier,
   LoyaltyTransactionType,
   LOYALTY_SETTINGS_ID,
 } from './loyalty.schema';
@@ -66,6 +67,45 @@ export const pointsFor = (amount: number, rate: number): number =>
   Math.max(0, Math.floor((amount * rate) / 100 + 1e-9));
 
 const isDuplicateKeyError = (error: any) => error?.code === 11000;
+
+/** Tiers sorted by spend; empty when the program uses one flat rate. */
+export const sortedTiers = (
+  settings: Partial<LoyaltySettings>,
+): LoyaltyTier[] =>
+  [...(settings?.tiers ?? [])]
+    .filter((t) => Number.isFinite(t?.minSpend) && Number.isFinite(t?.rate))
+    .sort((a, b) => a.minSpend - b.minSpend);
+
+/** The rate for a paid amount: the highest tier reached, or the flat rate. */
+export const rateFor = (
+  settings: Partial<LoyaltySettings>,
+  spend: number,
+): number => {
+  const tiers = sortedTiers(settings);
+  if (tiers.length === 0) return settings?.earnRate ?? 0;
+  let rate = 0;
+  for (const tier of tiers) if (spend >= tier.minSpend) rate = tier.rate;
+  return rate;
+};
+
+const hasTag = (tags: any, tag?: string): boolean => {
+  const wanted = String(tag ?? '')
+    .trim()
+    .toLocaleLowerCase('tr');
+  if (!wanted) return false;
+  const list: string[] = Array.isArray(tags)
+    ? tags
+    : String(tags ?? '').split(',');
+  return list.some((t) => String(t).trim().toLocaleLowerCase('tr') === wanted);
+};
+
+export type CustomerStanding = {
+  // Paid in the tier window: order subtotals after discounts and refunds,
+  // without shipping; cancelled, test and cafe (POS) orders don't count.
+  spend: number;
+  excluded: boolean;
+  tags: string[];
+};
 
 @Injectable()
 export class LoyaltyService {
@@ -112,6 +152,61 @@ export class LoyaltyService {
         );
       }
       updates.earnRate = rate;
+    }
+    if (dto.tiers !== undefined) {
+      if (!Array.isArray(dto.tiers)) {
+        throw new HttpException(
+          'Kademeler bir liste olmalı',
+          HttpStatus.BAD_REQUEST,
+        );
+      }
+      const tiers = dto.tiers.map((t) => ({
+        minSpend: Number(t?.minSpend),
+        rate: Number(t?.rate),
+      }));
+      for (const t of tiers) {
+        if (!Number.isFinite(t.minSpend) || t.minSpend < 0) {
+          throw new HttpException(
+            'Kademe alt sınırı 0 veya daha büyük olmalı',
+            HttpStatus.BAD_REQUEST,
+          );
+        }
+        if (!Number.isFinite(t.rate) || t.rate < 0 || t.rate > 100) {
+          throw new HttpException(
+            'Kademe oranı 0 ile 100 arasında olmalı',
+            HttpStatus.BAD_REQUEST,
+          );
+        }
+      }
+      tiers.sort((a, b) => a.minSpend - b.minSpend);
+      if (tiers.length > 0 && tiers[0].minSpend !== 0) {
+        throw new HttpException(
+          "İlk kademe 0 TL'den başlamalı",
+          HttpStatus.BAD_REQUEST,
+        );
+      }
+      if (new Set(tiers.map((t) => t.minSpend)).size !== tiers.length) {
+        throw new HttpException(
+          'İki kademenin alt sınırı aynı olamaz',
+          HttpStatus.BAD_REQUEST,
+        );
+      }
+      updates.tiers = tiers as LoyaltyTier[];
+    }
+    if (dto.tierWindowDays !== undefined) {
+      const days = Number(dto.tierWindowDays);
+      if (!Number.isInteger(days) || days < 1 || days > 730) {
+        throw new HttpException(
+          'Kademe süresi 1 ile 730 gün arasında olmalı',
+          HttpStatus.BAD_REQUEST,
+        );
+      }
+      updates.tierWindowDays = days;
+    }
+    if (dto.excludedCustomerTag !== undefined) {
+      updates.excludedCustomerTag = String(
+        dto.excludedCustomerTag ?? '',
+      ).trim();
     }
     if (dto.couponValidityDays !== undefined) {
       const days = Number(dto.couponValidityDays);
@@ -241,6 +336,112 @@ export class LoyaltyService {
     }
   }
 
+  // ----------------------------------------------------------- tiers
+
+  /**
+   * What a customer paid in the tier window and whether they are excluded
+   * (tagged corporate). One Shopify call; the window holds few orders.
+   */
+  async getCustomerStanding(
+    shopifyCustomerId: string,
+    settings: LoyaltySettings,
+  ): Promise<CustomerStanding> {
+    const windowDays = settings.tierWindowDays || 180;
+    const since = new Date(Date.now() - windowDays * DAY_MS)
+      .toISOString()
+      .slice(0, 10);
+    let spend = 0;
+    let tags: string[] = [];
+    let after: string | null = null;
+    for (let page = 0; page < 20; page++) {
+      const data = await this.shopifyService.adminGraphQL<any>(
+        `query LoyaltyStanding($id: ID!, $q: String!, $after: String) {
+          customer(id: $id) {
+            tags
+            orders(first: 100, after: $after, query: $q) {
+              pageInfo { hasNextPage endCursor }
+              nodes {
+                cancelledAt
+                test
+                sourceName
+                currentSubtotalPriceSet { shopMoney { amount } }
+              }
+            }
+          }
+        }`,
+        {
+          id: `gid://shopify/Customer/${shopifyCustomerId}`,
+          q: `created_at:>=${since}`,
+          after,
+        },
+      );
+      const customer = data?.customer;
+      if (!customer) break;
+      tags = customer.tags ?? [];
+      for (const o of customer.orders?.nodes ?? []) {
+        if (o.cancelledAt || o.test || o.sourceName === 'pos') continue;
+        spend += toAmount(o.currentSubtotalPriceSet?.shopMoney?.amount);
+      }
+      const info = customer.orders?.pageInfo;
+      if (!info?.hasNextPage) break;
+      after = info.endCursor;
+    }
+    return {
+      spend: Math.round(spend * 100) / 100,
+      excluded: hasTag(tags, settings.excludedCustomerTag),
+      tags,
+    };
+  }
+
+  /** Tier details for the customer page: current rate and what the next tier needs. */
+  private tierProgress(settings: LoyaltySettings, spend: number) {
+    const tiers = sortedTiers(settings);
+    const rate = rateFor(settings, spend);
+    const next = tiers.find((t) => t.minSpend > spend);
+    return {
+      spend,
+      rate,
+      windowDays: settings.tierWindowDays || 180,
+      tiers: tiers.map((t) => ({ minSpend: t.minSpend, rate: t.rate })),
+      next: next
+        ? {
+            minSpend: next.minSpend,
+            rate: next.rate,
+            remaining: Math.round((next.minSpend - spend) * 100) / 100,
+          }
+        : null,
+    };
+  }
+
+  /** Adds or removes the corporate tag on the Shopify customer (panel). */
+  async setCorporate(shopifyCustomerId: string, isCorporate: boolean) {
+    const settings = await this.getSettings();
+    const tag = (settings.excludedCustomerTag || 'kurumsal').trim();
+    const mutation = isCorporate ? 'tagsAdd' : 'tagsRemove';
+    await this.shopifyService.adminGraphQL(
+      `mutation LoyaltyCorporate($id: ID!, $tags: [String!]!) {
+        ${mutation}(id: $id, tags: $tags) { userErrors { field message } }
+      }`,
+      { id: `gid://shopify/Customer/${shopifyCustomerId}`, tags: [tag] },
+      `${mutation}.userErrors`,
+    );
+    this.websocketGateway.emitLoyaltyChanged();
+    return this.getCorporateStatus(shopifyCustomerId);
+  }
+
+  async getCorporateStatus(shopifyCustomerId: string) {
+    const settings = await this.getSettings();
+    const standing = await this.getCustomerStanding(
+      shopifyCustomerId,
+      settings,
+    );
+    return {
+      isCorporate: standing.excluded,
+      tag: settings.excludedCustomerTag,
+      ...this.tierProgress(settings, standing.spend),
+    };
+  }
+
   // ------------------------------------------------------- Shopify webhooks
 
   @OnEvent(SHOPIFY_ORDER_FULFILLED)
@@ -293,7 +494,22 @@ export class LoyaltyService {
     const orderAmount = toAmount(
       order?.current_subtotal_price ?? order?.subtotal_price,
     );
-    const points = pointsFor(orderAmount, settings.earnRate);
+    if (orderAmount <= 0) return null;
+
+    // Corporate customers (tagged) earn nothing. With tiers the rate comes
+    // from what the customer paid in the window, this order included.
+    const excludedTag = settings.excludedCustomerTag;
+    if (hasTag(order?.customer?.tags, excludedTag)) return null;
+    let rate = settings.earnRate;
+    if (sortedTiers(settings).length > 0 || excludedTag) {
+      const standing = await this.getCustomerStanding(
+        shopifyCustomerId,
+        settings,
+      );
+      if (standing.excluded) return null;
+      rate = rateFor(settings, standing.spend);
+    }
+    const points = pointsFor(orderAmount, rate);
     if (points <= 0) return null;
 
     const name = [order?.customer?.first_name, order?.customer?.last_name]
@@ -315,7 +531,7 @@ export class LoyaltyService {
             shopifyOrderId: String(order.id),
             shopifyOrderName: order?.name,
             orderAmount,
-            rate: settings.earnRate,
+            rate,
             createdBy: SHOPIFY_CREATED_BY,
           },
           { session },
@@ -477,6 +693,15 @@ export class LoyaltyService {
 
   async getCustomerOverview(shopifyCustomerId: string) {
     const settings = await this.getSettings();
+    let standing: CustomerStanding = { spend: 0, excluded: false, tags: [] };
+    try {
+      standing = await this.getCustomerStanding(shopifyCustomerId, settings);
+    } catch (error) {
+      this.logger.error(
+        `Could not read tier standing for customer ${shopifyCustomerId}`,
+        error?.stack ?? error,
+      );
+    }
     const account = await this.accountModel.findOne({ shopifyCustomerId });
     const [transactions, coupons] = account
       ? await Promise.all([
@@ -497,9 +722,13 @@ export class LoyaltyService {
       program: {
         isActive: settings.isActive,
         earnRate: settings.earnRate,
+        excluded: standing.excluded,
         couponValidityDays: settings.couponValidityDays,
         minRedeemPoints: settings.minRedeemPoints,
       },
+      tier: sortedTiers(settings).length
+        ? this.tierProgress(settings, standing.spend)
+        : null,
       balance: account?.balance ?? 0,
       totalEarned: account?.totalEarned ?? 0,
       totalRedeemed: account?.totalRedeemed ?? 0,
