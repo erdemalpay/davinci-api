@@ -493,7 +493,7 @@ export class VisitService {
 
   async createCafeActivity(dto: CafeActivityDto) {
     const activity = await this.cafeActivityModel.create(dto);
-    this.websocketGateway.emitActivityChanged();
+    this.websocketGateway.emitCafeActivityChanged();
     return activity;
   }
 
@@ -512,7 +512,7 @@ export class VisitService {
     if (!activity) {
       throw new NotFoundException(`CafeActivity with id ${id} not found`);
     }
-    this.websocketGateway.emitActivityChanged();
+    this.websocketGateway.emitCafeActivityChanged();
     return activity;
   }
 
@@ -521,7 +521,7 @@ export class VisitService {
     if (!activity) {
       throw new NotFoundException(`CafeActivity with id ${id} not found`);
     }
-    this.websocketGateway.emitActivityChanged();
+    this.websocketGateway.emitCafeActivityChanged();
     return activity;
   }
 
