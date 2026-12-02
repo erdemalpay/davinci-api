@@ -15,7 +15,8 @@ type Row = {
   quantity: number;
   isShipped?: boolean;
   preOrderShipmentShopifyOrderId?: string;
-  item?: { name: string };
+  isPreOrder?: boolean;
+  item?: { name: string; isPreOrder?: boolean };
 };
 
 function buildService(rows: Row[]) {
@@ -74,12 +75,14 @@ describe('PreOrderShipmentService.create', () => {
           _id: 1,
           shopifyOrderId: '100',
           quantity: 1,
+          isPreOrder: true,
           item: { name: 'Flip7 Daha Acımasız' },
         },
         {
           _id: 2,
           shopifyOrderId: '100',
           quantity: 1,
+          isPreOrder: true,
           item: { name: 'Kale Kombo Zindandan Kaçış Ek Paket' },
         },
       ]);
@@ -111,7 +114,13 @@ describe('PreOrderShipmentService.create', () => {
 
   it('Shopify hatasinda grup failed olur, kayitlara yazilmaz', async () => {
     const { service, orderModel, shopifyService } = buildService([
-      { _id: 1, shopifyOrderId: '100', quantity: 1, item: { name: 'Flip7' } },
+      {
+        _id: 1,
+        shopifyOrderId: '100',
+        quantity: 1,
+        isPreOrder: true,
+        item: { name: 'Flip7' },
+      },
     ]);
     shopifyService.createPreOrderShipmentOrder.mockRejectedValueOnce(
       new Error('userErrors'),
@@ -127,7 +136,13 @@ describe('PreOrderShipmentService.create', () => {
 
   it('kopya acildi ama panele yazilamadiysa hata mesajinda kopya numarasi olur', async () => {
     const { service, orderModel } = buildService([
-      { _id: 1, shopifyOrderId: '100', quantity: 1, item: { name: 'Flip7' } },
+      {
+        _id: 1,
+        shopifyOrderId: '100',
+        quantity: 1,
+        isPreOrder: true,
+        item: { name: 'Flip7' },
+      },
     ]);
     orderModel.updateMany.mockRejectedValueOnce(new Error('db down'));
 
@@ -141,6 +156,53 @@ describe('PreOrderShipmentService.create', () => {
           'Shipment order #8268 was created in Shopify but could not be linked in the panel: db down',
       },
     ]);
+  });
+
+  it('#8529: switchi hala acik Hot Streak secildiyse stok urunleriyle birlikte gider', async () => {
+    const { service, shopifyService } = buildService([
+      {
+        _id: 1,
+        shopifyOrderId: '100',
+        quantity: 1,
+        item: { name: 'Flip7 Daha Acımasız' },
+      },
+      {
+        _id: 2,
+        shopifyOrderId: '100',
+        quantity: 1,
+        isPreOrder: true,
+        item: { name: 'Hot Streak', isPreOrder: true },
+      },
+    ]);
+
+    const result = await service.create([1, 2]);
+
+    const [input] = shopifyService.createPreOrderShipmentOrder.mock
+      .calls[0] as unknown as [{ note: string }];
+    expect(input.note).toBe(
+      [
+        'Ön sipariş gönderimi - orijinal sipariş #5580',
+        'Flip7 Daha Acımasız',
+        'Hot Streak',
+      ].join('\n'),
+    );
+    expect(result.skipped).toEqual([]);
+  });
+
+  it('#8418: gelen urun yoksa sleeve tek basina gitmez', async () => {
+    const { service, shopifyService } = buildService([
+      {
+        _id: 1,
+        shopifyOrderId: '100',
+        quantity: 1,
+        item: { name: 'Sleeve Kings Mini Euro' },
+      },
+    ]);
+
+    const result = await service.create([1]);
+
+    expect(shopifyService.createPreOrderShipmentOrder).not.toHaveBeenCalled();
+    expect(result.skipped).toEqual([{ orderId: 1, reason: 'NO_ARRIVED_ITEM' }]);
   });
 
   it('#6803: iptal kalem skipped doner, Shopify a gidilmez', async () => {

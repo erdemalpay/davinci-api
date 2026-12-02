@@ -59,6 +59,22 @@ export class PreOrderShipmentService {
     for (const [shopifyOrderId, groupOrders] of groups) {
       let shipment: { id: string; name: string } | undefined;
       try {
+        // Gelen ürünü personel seçer; seçimde ön sipariş satırı yoksa stok ürünü
+        // tek başına gitmez (#8418: sleeve Beyaz Kale'yi bekler).
+        if (
+          !groupOrders.some(
+            (order) => order.isPreOrder || order.item?.isPreOrder,
+          )
+        ) {
+          result.skipped.push(
+            ...groupOrders.map((order) => ({
+              orderId: order._id,
+              reason: 'NO_ARRIVED_ITEM' as const,
+            })),
+          );
+          continue;
+        }
+
         const source = await this.shopifyService.getPreOrderShipmentSource(
           shopifyOrderId,
         );
