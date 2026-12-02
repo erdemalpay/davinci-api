@@ -31,7 +31,7 @@ import { Order } from '../order/order.schema';
 import { Shift } from '../shift/shift.schema';
 import { TableTypes } from '../table/table.dto';
 import { Table } from '../table/table.schema';
-import { RoleEnum } from '../user/user.dto';
+import { OPT_IN_GAME_CALL_ROLES, RoleEnum } from '../user/user.dto';
 import { UpstairsDuty } from '../upstairsDuty/upstairsDuty.schema';
 import { User } from '../user/user.schema';
 import { VisitStatus } from '../visit/visit.dto';
@@ -166,7 +166,7 @@ function gameMasterCallRoleFilter(date: string) {
     $or: [
       { role: { $in: [RoleEnum.GAMEMASTER, RoleEnum.GAMEMANAGER] } },
       {
-        role: RoleEnum.MANAGER,
+        role: { $in: OPT_IN_GAME_CALL_ROLES },
         'settings.includeInGameAssignmentsDate': date,
       },
     ],
@@ -187,7 +187,7 @@ const UPSTAIRS_DUTY_TIER = -1;
 const HAND_BACK_AFTER_SECONDS = 60;
 
 function gmCallTier(role: number, isLastResort: boolean) {
-  if (role === RoleEnum.MANAGER || isLastResort) return 2;
+  if (OPT_IN_GAME_CALL_ROLES.includes(role) || isLastResort) return 2;
   if (role === RoleEnum.GAMEMANAGER) return 1;
   return 0;
 }

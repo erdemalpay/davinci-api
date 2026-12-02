@@ -81,11 +81,12 @@ describe('ButtonCallAssignmentService.findCandidates', () => {
     expect(userModel.find).toHaveBeenCalledWith({
       _id: { $in: ['ali', 'ayse'] },
       active: true,
-      // Managers only on a day they asked for game master calls.
+      // Managers and public relations only on a day they asked for game
+      // master calls.
       $or: [
         { role: { $in: [RoleEnum.GAMEMASTER, RoleEnum.GAMEMANAGER] } },
         {
-          role: RoleEnum.MANAGER,
+          role: { $in: [RoleEnum.MANAGER, RoleEnum.PUBLICRELATION] },
           'settings.includeInGameAssignmentsDate': date,
         },
       ],
@@ -262,13 +263,14 @@ describe('ButtonCallAssignmentService.findCandidates', () => {
     const tiersOf = (candidates: { userId: string; tier?: number }[]) =>
       Object.fromEntries(candidates.map((c) => [c.userId, c.tier]));
 
-    it('game master calls: GMs, game manager, then managers and last resorts; never service staff or the middleman', async () => {
+    it('game master calls: GMs, game manager, then managers, public relations and last resorts; never service staff or the middleman', async () => {
       const { service } = build({
         visits: [
           'gm',
           'gmanager',
           'service',
           'manager',
+          'pr',
           'middleman',
           'outside',
         ].map((id) => visit(id)),
@@ -277,6 +279,7 @@ describe('ButtonCallAssignmentService.findCandidates', () => {
           withRole('gmanager', RoleEnum.GAMEMANAGER),
           withRole('service', RoleEnum.GAMEMASTER),
           withRole('manager', RoleEnum.MANAGER),
+          withRole('pr', RoleEnum.PUBLICRELATION),
           withRole('middleman', RoleEnum.GAMEMASTER),
           withRole('outside', RoleEnum.GAMEMANAGER),
         ],
@@ -304,6 +307,7 @@ describe('ButtonCallAssignmentService.findCandidates', () => {
         gm: 0,
         gmanager: 1,
         manager: 2,
+        pr: 2,
         outside: 2,
       });
     });
