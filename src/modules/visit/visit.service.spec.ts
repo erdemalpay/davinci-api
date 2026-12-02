@@ -442,3 +442,57 @@ describe('VisitService.checkInOutAsManager', () => {
     ).rejects.toThrow('User not found');
   });
 });
+
+describe('VisitService kafe aktivitesi websocket olayları', () => {
+  const activity = { _id: 7, groupName: 'Test' };
+  let cafeActivityModel: {
+    create: jest.Mock;
+    findOneAndUpdate: jest.Mock;
+    findOneAndDelete: jest.Mock;
+  };
+  let websocketGateway: {
+    emitCafeActivityChanged: jest.Mock;
+    emitActivityChanged: jest.Mock;
+  };
+  let service: VisitService;
+
+  beforeEach(() => {
+    cafeActivityModel = {
+      create: jest.fn().mockResolvedValue(activity),
+      findOneAndUpdate: jest.fn().mockResolvedValue(activity),
+      findOneAndDelete: jest.fn().mockResolvedValue(activity),
+    };
+    websocketGateway = {
+      emitCafeActivityChanged: jest.fn(),
+      emitActivityChanged: jest.fn(),
+    };
+    service = new VisitService(
+      {} as never,
+      cafeActivityModel as never,
+      websocketGateway as never,
+      {} as never,
+      {} as never,
+      {} as never,
+      {} as never,
+      {} as never,
+      { emit: jest.fn() } as never,
+    );
+  });
+
+  // Panel ve müşteri arayüzü cafeActivityChanged olayını dinliyor.
+  it.each([
+    ['ekleme', () => service.createCafeActivity({} as never)],
+    ['güncelleme', () => service.updateCafeActivity(7, { personCount: 5 })],
+    ['silme', () => service.deleteCafeActivity(7)],
+  ])('%s cafeActivityChanged yayar', async (_name, run) => {
+    await run();
+    expect(websocketGateway.emitCafeActivityChanged).toHaveBeenCalledTimes(1);
+    expect(websocketGateway.emitActivityChanged).not.toHaveBeenCalled();
+  });
+
+  it('kayıt bulunamazsa olay yaymaz', async () => {
+    cafeActivityModel.findOneAndDelete.mockResolvedValue(null);
+    await expect(service.deleteCafeActivity(7)).rejects.toThrow('not found');
+    expect(websocketGateway.emitCafeActivityChanged).not.toHaveBeenCalled();
+  });
+});
