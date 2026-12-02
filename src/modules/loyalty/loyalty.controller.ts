@@ -18,6 +18,7 @@ import {
   LoyaltyCouponFilter,
   LoyaltyTransactionFilter,
   RedeemLoyaltyPointsDto,
+  SetCorporateDto,
   UpdateLoyaltySettingsDto,
 } from './loyalty.dto';
 import { customerIdFromGid, LoyaltyService } from './loyalty.service';
@@ -61,6 +62,23 @@ export class LoyaltyController {
     @Body() dto: AdjustLoyaltyPointsDto,
   ) {
     return this.loyaltyService.adjustPoints(user, shopifyCustomerId, dto);
+  }
+
+  // Tier + corporate (Shopify tag) status of a customer.
+  @Get('/customers/:shopifyCustomerId/standing')
+  getStanding(@Param('shopifyCustomerId') shopifyCustomerId: string) {
+    return this.loyaltyService.getCorporateStatus(shopifyCustomerId);
+  }
+
+  @Patch('/customers/:shopifyCustomerId/corporate')
+  setCorporate(
+    @Param('shopifyCustomerId') shopifyCustomerId: string,
+    @Body() dto: SetCorporateDto,
+  ) {
+    return this.loyaltyService.setCorporate(
+      shopifyCustomerId,
+      Boolean(dto?.isCorporate),
+    );
   }
 
   @Get('/transactions')

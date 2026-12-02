@@ -173,6 +173,27 @@ purifySchema(LoyaltyCouponSchema);
 
 export const LOYALTY_SETTINGS_ID = 'default';
 
+// A spending tier: customers who paid at least `minSpend` TL in the tier
+// window earn `rate` % on their orders.
+@Schema({ _id: false })
+export class LoyaltyTier {
+  @Prop({ required: true, type: Number })
+  minSpend: number;
+
+  @Prop({ required: true, type: Number })
+  rate: number;
+}
+
+export const LoyaltyTierSchema = SchemaFactory.createForClass(LoyaltyTier);
+
+export const DEFAULT_LOYALTY_TIERS = [
+  { minSpend: 0, rate: 1 },
+  { minSpend: 5000, rate: 2 },
+  { minSpend: 10000, rate: 3 },
+  { minSpend: 20000, rate: 4 },
+  { minSpend: 40000, rate: 5 },
+];
+
 @Schema()
 export class LoyaltySettings extends Document {
   @Prop({ type: String, default: LOYALTY_SETTINGS_ID })
@@ -185,6 +206,19 @@ export class LoyaltySettings extends Document {
   // Percent of the order amount (after discounts, without shipping).
   @Prop({ type: Number, default: 3 })
   earnRate: number;
+
+  // Spending tiers (paid amount over the last `tierWindowDays`). When empty,
+  // everyone earns `earnRate`.
+  @Prop({ type: [LoyaltyTierSchema], default: () => DEFAULT_LOYALTY_TIERS })
+  tiers: LoyaltyTier[];
+
+  @Prop({ type: Number, default: 180 })
+  tierWindowDays: number;
+
+  // Shopify customer tag that keeps a customer out of the program (corporate
+  // buyers with their own discount).
+  @Prop({ type: String, default: 'kurumsal' })
+  excludedCustomerTag: string;
 
   @Prop({ type: Number, default: 30 })
   couponValidityDays: number;
