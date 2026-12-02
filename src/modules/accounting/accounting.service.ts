@@ -5434,7 +5434,7 @@ export class AccountingService {
         }
       }
       await Promise.all(createStockTasks);
-      this.websocketGateway.emitStockChanged();
+      void this.websocketGateway.emitStockChanged();
       this.logger.log('All missing stocks created.');
     } catch (error) {
       this.logger.error('Failed to create stocks:', error);
