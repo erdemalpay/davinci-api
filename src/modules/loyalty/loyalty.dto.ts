@@ -1,9 +1,15 @@
 import { LoyaltyCouponStatus, LoyaltyTransactionType } from './loyalty.schema';
 
+// A named class (not an inline type) so the Swagger plugin can describe it.
+export class LoyaltyTierDto {
+  minSpend: number;
+  rate: number;
+}
+
 export class UpdateLoyaltySettingsDto {
   isActive?: boolean;
   earnRate?: number;
-  tiers?: { minSpend: number; rate: number }[];
+  tiers?: LoyaltyTierDto[];
   tierWindowDays?: number;
   excludedCustomerTag?: string;
   couponValidityDays?: number;
