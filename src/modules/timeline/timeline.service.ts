@@ -17,7 +17,7 @@ import {
 import { BreakTypeEnum } from '../break/break.dto';
 import { OrderStatus } from '../order/order.dto';
 import { TableTypes } from '../table/table.dto';
-import { RoleEnum } from '../user/user.dto';
+import { OPT_IN_GAME_CALL_ROLES, RoleEnum } from '../user/user.dto';
 import { User, UserSettings } from '../user/user.schema';
 import { Break } from '../break/break.schema';
 import { ButtonCall } from '../buttonCall/schemas/buttonCall.schema';
@@ -423,7 +423,7 @@ export class TimelineService {
 
     const isGameMasterCallRole = (role: number, settings?: UserSettings) =>
       [RoleEnum.GAMEMASTER, RoleEnum.GAMEMANAGER].includes(role) ||
-      (role === RoleEnum.MANAGER &&
+      (OPT_IN_GAME_CALL_ROLES.includes(role) &&
         settings?.includeInGameAssignmentsDate === date);
     // Like the assignment's candidates; baristas and the bar chef, who help
     // only when the bar is quiet, are left out as on the day load.

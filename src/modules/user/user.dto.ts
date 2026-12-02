@@ -155,5 +155,13 @@ export enum RoleEnum {
   KITCHEN2,
   KITCHEN3,
   BARCHEF,
-  COUNTER
+  COUNTER,
+  PUBLICRELATION,
 }
+
+// Roles that take game master calls only on a day they opted in
+// (settings.includeInGameAssignmentsDate).
+export const OPT_IN_GAME_CALL_ROLES = [
+  RoleEnum.MANAGER,
+  RoleEnum.PUBLICRELATION,
+];
