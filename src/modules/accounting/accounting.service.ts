@@ -78,6 +78,7 @@ import { Expense } from './expense.schema';
 import { ExpenseType } from './expenseType.schema';
 import { Payment } from './payment.schema';
 import { PaymentMethod } from './paymentMethod.schema';
+import { expenseVisibilityMatch } from './productCostVisibility';
 import { Product } from './product.schema';
 import { ProductCategory } from './productCategory.schema';
 import { ProductStockHistory } from './productStockHistory.schema';
@@ -1209,6 +1210,7 @@ export class AccountingService {
           ...(before && { date: { $lte: before } }),
           ...(after && before && { date: { $gte: after, $lte: before } }),
           ...(searchedPaymentMethodsIds.length > 0 && {}),
+          ...expenseVisibilityMatch(user),
           ...(regexSearch
             ? {
                 $or: [
@@ -1297,6 +1299,7 @@ export class AccountingService {
   }
   async findAllExpenseWithoutPaginationForCheckoutControl(
     filter: ExpenseWithoutPaginateFilterType,
+    user?: User,
   ) {
     let {
       product,
@@ -1358,6 +1361,7 @@ export class AccountingService {
           ...(before && { date: { $lte: before } }),
           ...(startDate &&
             before && { date: { $gte: startDate, $lte: before } }),
+          ...expenseVisibilityMatch(user),
         },
       },
       {

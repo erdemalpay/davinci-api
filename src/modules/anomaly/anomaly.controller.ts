@@ -9,6 +9,7 @@ import {
   Query,
 } from '@nestjs/common';
 import { ApiTags } from '@nestjs/swagger';
+import { assertCanSeeProductCosts } from '../accounting/productCostVisibility';
 import { ReqUser } from '../user/user.decorator';
 import { User } from '../user/user.schema';
 import {
@@ -23,8 +24,10 @@ import { AnomalyService } from './anomaly.service';
 export class AnomalyController {
   constructor(private readonly anomalyService: AnomalyService) {}
 
+  // Stock anomalies carry stock values (quantity × unit cost): managers only.
   @Get()
-  find(@Query() query: AnomalyQueryDto) {
+  find(@ReqUser() user: User, @Query() query: AnomalyQueryDto) {
+    assertCanSeeProductCosts(user);
     return this.anomalyService.find(query);
   }
 

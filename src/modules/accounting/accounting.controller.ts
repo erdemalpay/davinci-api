@@ -42,6 +42,11 @@ import { ExpenseType } from './expenseType.schema';
 import { Payment } from './payment.schema';
 import { PaymentMethod } from './paymentMethod.schema';
 import { Product } from './product.schema';
+import {
+  assertCanSeeProductCosts,
+  hideProductCosts,
+  onlyCashFor,
+} from './productCostVisibility';
 import { ProductCategory } from './productCategory.schema';
 import { Service } from './service.schema';
 import { Stock } from './stock.schema';
@@ -52,13 +57,19 @@ export class AccountingController {
   constructor(private readonly accountingService: AccountingService) {}
   // Products
   @Get('/products')
-  getProducts() {
-    return this.accountingService.findActiveProducts();
+  async getProducts(@ReqUser() user: User) {
+    return hideProductCosts(
+      await this.accountingService.findActiveProducts(),
+      user,
+    );
   }
 
   @Get('/all-products')
-  getAllProducts(@ReqUser() user: User) {
-    return this.accountingService.findAllProducts(user);
+  async getAllProducts(@ReqUser() user: User) {
+    return hideProductCosts(
+      await this.accountingService.findAllProducts(user),
+      user,
+    );
   }
 
   @Post('/products')
@@ -161,8 +172,11 @@ export class AccountingController {
 
   // Services
   @Get('/services')
-  getServices(@ReqUser() user: User) {
-    return this.accountingService.findAllServices(user);
+  async getServices(@ReqUser() user: User) {
+    return hideProductCosts(
+      await this.accountingService.findAllServices(user),
+      user,
+    );
   }
 
   @Post('/services')
@@ -312,21 +326,25 @@ export class AccountingController {
   }
   // payments
   @Get('/payments')
-  getPayments() {
-    return this.accountingService.findAllPayments();
+  async getPayments(@ReqUser() user: User) {
+    return onlyCashFor(await this.accountingService.findAllPayments(), user);
   }
 
   @Get('/payments/query')
-  findQueryPayments(
+  async findQueryPayments(
+    @ReqUser() user: User,
     @Query('after') after?: string,
     @Query('before') before?: string,
     @Query('date') date?: string,
   ) {
-    return this.accountingService.findQueryPayments({
-      after,
-      before,
-      date,
-    });
+    return onlyCashFor(
+      await this.accountingService.findQueryPayments({
+        after,
+        before,
+        date,
+      }),
+      user,
+    );
   }
 
   @Post('/payments')
@@ -412,6 +430,7 @@ export class AccountingController {
   }
   @Get('/expenses-without-pagination')
   findAllExpenseWithoutPagination(
+    @ReqUser() user: User,
     @Query('product') product?: string,
     @Query('service') service?: string,
     @Query('type') type?: string,
@@ -442,6 +461,7 @@ export class AccountingController {
         asc,
         date,
       },
+      user,
     );
   }
 
@@ -484,12 +504,19 @@ export class AccountingController {
   }
 
   @Get('/product_expense')
-  findProductExpenses(@Query('product') product: string) {
-    return this.accountingService.findProductExpenses(product);
+  async findProductExpenses(
+    @ReqUser() user: User,
+    @Query('product') product: string,
+  ) {
+    return onlyCashFor(
+      await this.accountingService.findProductExpenses(product),
+      user,
+    );
   }
 
   @Get('/game-batches')
-  getGameBatches(@Query('location') location?: string) {
+  getGameBatches(@ReqUser() user: User, @Query('location') location?: string) {
+    assertCanSeeProductCosts(user);
     return this.accountingService.getGameBatchesWithFIFO(location);
   }
 
@@ -500,10 +527,12 @@ export class AccountingController {
   }
   @Get('/stocks/summary/query')
   findQueryStocksTotalValue(
+    @ReqUser() user: User,
     @Query('after') after?: string,
     @Query('before') before?: string,
     @Query('location') location?: string,
   ) {
+    assertCanSeeProductCosts(user);
     return this.accountingService.findQueryStocksTotalValue({
       after,
       before,
