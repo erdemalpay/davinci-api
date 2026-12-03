@@ -370,6 +370,13 @@ export class ShopifyService {
     return new shopify.clients.Graphql({ session });
   }
 
+  /** Shopify admin link of an order, for staff emails. */
+  adminOrderUrl(orderId: string | number): string {
+    const store = (this.storeUrl || '').replace(/\.myshopify\.com$/, '');
+    const id = String(orderId).split('/').pop();
+    return `https://admin.shopify.com/store/${store}/orders/${id}`;
+  }
+
   /**
    * Runs an Admin GraphQL request for other modules (token refresh and
    * throttling retries included) and throws on GraphQL or user errors.
