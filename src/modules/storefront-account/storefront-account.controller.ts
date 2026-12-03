@@ -12,8 +12,14 @@ import {
 } from '@nestjs/common';
 import { numericShopifyId } from '../favorites/favorite.service';
 import { ShopifyAppProxy } from '../shopify/shopify-app-proxy.guard';
-import { SaveAddressDto, UpdateProfileDto } from './storefront-account.dto';
+import {
+  OrderCancelRequestDto,
+  OrderReturnRequestDto,
+  SaveAddressDto,
+  UpdateProfileDto,
+} from './storefront-account.dto';
 import { StorefrontAccountService } from './storefront-account.service';
+import { StorefrontOrdersService } from './storefront-orders.service';
 import { StorefrontReviewsService } from './storefront-reviews.service';
 
 // kutuoyunual.com/apps/dv/account/* → "Profilim" page edits.
@@ -25,6 +31,7 @@ export class StorefrontAccountController {
   constructor(
     private readonly accountService: StorefrontAccountService,
     private readonly reviewsService: StorefrontReviewsService,
+    private readonly ordersService: StorefrontOrdersService,
   ) {}
 
   private customerId(value?: string) {
@@ -116,5 +123,63 @@ export class StorefrontAccountController {
   @Header('Cache-Control', 'no-store')
   getMyReviews(@Query('logged_in_customer_id') customerId: string) {
     return this.reviewsService.getMyReviews(this.customerId(customerId));
+  }
+
+  // "Siparişlerim": what the customer may do with each order (ids=1,2,3).
+  @ShopifyAppProxy()
+  @Get('/orders/states')
+  @Header('Content-Type', 'application/json')
+  @Header('Cache-Control', 'no-store')
+  getOrderStates(
+    @Query('logged_in_customer_id') customerId: string,
+    @Query('ids') ids: string,
+  ) {
+    return this.ordersService.getStates(this.customerId(customerId), ids);
+  }
+
+  @ShopifyAppProxy()
+  @Post('/orders/:orderId/cancel')
+  @HttpCode(200)
+  @Header('Content-Type', 'application/json')
+  @Header('Cache-Control', 'no-store')
+  cancelOrder(
+    @Query('logged_in_customer_id') customerId: string,
+    @Param('orderId') orderId: string,
+  ) {
+    return this.ordersService.cancel(this.customerId(customerId), orderId);
+  }
+
+  @ShopifyAppProxy()
+  @Post('/orders/:orderId/cancel-request')
+  @HttpCode(200)
+  @Header('Content-Type', 'application/json')
+  @Header('Cache-Control', 'no-store')
+  requestOrderCancel(
+    @Query('logged_in_customer_id') customerId: string,
+    @Param('orderId') orderId: string,
+    @Body() dto: OrderCancelRequestDto,
+  ) {
+    return this.ordersService.requestCancel(
+      this.customerId(customerId),
+      orderId,
+      dto?.note,
+    );
+  }
+
+  @ShopifyAppProxy()
+  @Post('/orders/:orderId/return-request')
+  @HttpCode(200)
+  @Header('Content-Type', 'application/json')
+  @Header('Cache-Control', 'no-store')
+  requestOrderReturn(
+    @Query('logged_in_customer_id') customerId: string,
+    @Param('orderId') orderId: string,
+    @Body() dto: OrderReturnRequestDto,
+  ) {
+    return this.ordersService.requestReturn(
+      this.customerId(customerId),
+      orderId,
+      dto,
+    );
   }
 }

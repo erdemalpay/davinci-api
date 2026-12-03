@@ -393,6 +393,12 @@ participantCount | Participants | string | required | Number of people. | 40
 responseNote | Note from the cafe | multiline | optional | Optional note written in the panel. | Masalarınız üst katta hazırlanacak.
 logoUrl | Logo URL | url | optional | Logo shown at the top. | https://www.davinciboardgame.com/images/davinci-logo.png
 `),
+  [MailType.STAFF_ALERT]: parseParameterTable(`
+headline | Headline | string | required | What happened, also the subject. | İade talebi: #8589
+message | Message | multiline | required | One line per detail (order, customer, items, note). | Sipariş: #8589
+ctaText | Button text | string | optional | Button label. | Siparişi Shopify'da aç
+ctaUrl | Button URL | url | optional | Button link. | https://admin.shopify.com/store/x/orders/1
+`),
 };
 
 export const getRequiredMailTemplateParameters = (
@@ -774,6 +780,45 @@ ${brandedEmailTop}                        </td>
                             Da Vinci Board Game Cafe
                         </td>
                     </tr>
+                </table>
+            </td>
+        </tr>
+    </table>
+</body>
+</html>
+`;
+
+// Internal alert to the team (destek@), plain on purpose.
+export const staffAlertTemplate = `
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>{{headline}}</title>
+</head>
+<body style="margin: 0; padding: 0; font-family: Arial, Helvetica, sans-serif; background-color: #f5f5f4;">
+    <table role="presentation" style="width: 100%; border-collapse: collapse;">
+        <tr>
+            <td style="padding: 24px 16px;">
+                <table role="presentation" style="width: 100%; max-width: 600px; margin: 0 auto; background-color: #ffffff; border: 1px solid #e7e5e4; border-radius: 8px;">
+                    <tr>
+                        <td style="padding: 24px 28px 8px;">
+                            <h1 style="margin: 0; color: #1c1917; font-size: 22px; line-height: 1.3;">{{headline}}</h1>
+                        </td>
+                    </tr>
+                    <tr>
+                        <td style="padding: 8px 28px 8px;">
+                            <p style="margin: 0; color: #44403c; font-size: 15px; line-height: 1.7; white-space: pre-line;">{{message}}</p>
+                        </td>
+                    </tr>
+                    {{#if ctaUrl}}
+                    <tr>
+                        <td style="padding: 16px 28px 28px;">
+                            <a href="{{ctaUrl}}" style="display: inline-block; padding: 12px 20px; background-color: #336367; color: #ffffff; text-decoration: none; border-radius: 6px; font-size: 15px; font-weight: bold;">{{#if ctaText}}{{ctaText}}{{else}}Aç{{/if}}</a>
+                        </td>
+                    </tr>
+                    {{/if}}
                 </table>
             </td>
         </tr>
