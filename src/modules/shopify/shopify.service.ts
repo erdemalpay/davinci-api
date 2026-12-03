@@ -116,6 +116,7 @@ export class ShopifyService {
     'read_products',
     'write_products',
     'read_orders',
+    'read_all_orders',
     'write_orders',
     'read_inventory',
     'write_inventory',
