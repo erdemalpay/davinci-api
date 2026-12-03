@@ -9,6 +9,7 @@ export enum MailType {
   CAMPAIGN_ANNOUNCEMENT = 'campaign_announcement',
   TOURNAMENT_REGISTRATION = 'tournament_registration',
   GROUP_EVENT_UPDATE = 'group_event_update',
+  STAFF_ALERT = 'staff_alert',
 }
 
 export enum SubscriptionStatus {
