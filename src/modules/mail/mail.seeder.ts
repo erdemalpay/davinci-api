@@ -9,6 +9,7 @@ import {
   getRequiredMailTemplateParameters,
   orderUpdateTemplate,
   groupEventUpdateTemplate,
+  staffAlertTemplate,
   tournamentRegistrationTemplate,
 } from './templates/mail-templates';
 
@@ -24,6 +25,19 @@ export const groupEventUpdateTemplateSeed = {
   requiredVariables: getRequiredMailTemplateParameters(
     MailType.GROUP_EVENT_UPDATE,
   ),
+  locale: 'tr',
+  isActive: true,
+};
+
+// Also upserted by StorefrontOrdersService on start
+export const staffAlertTemplateSeed = {
+  _id: 7,
+  name: 'staff-alert-tr',
+  mailType: MailType.STAFF_ALERT,
+  subject: '{{headline}}',
+  htmlContent: staffAlertTemplate,
+  textContent: '{{headline}}\n\n{{message}}\n\n{{ctaUrl}}',
+  requiredVariables: getRequiredMailTemplateParameters(MailType.STAFF_ALERT),
   locale: 'tr',
   isActive: true,
 };
@@ -111,6 +125,7 @@ export class MailSeeder {
         isActive: true,
       },
       groupEventUpdateTemplateSeed,
+      staffAlertTemplateSeed,
     ];
 
     for (const template of templates) {
