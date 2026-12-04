@@ -228,6 +228,11 @@ export class BackInStockService {
     return subscription;
   }
 
+  /** Lets the panel refresh its list after a change made elsewhere. */
+  notifyChanged() {
+    this.webSocketGateway.emitBackInStockChanged();
+  }
+
   async getActiveSubscriptionsByVariant(
     variantId: string,
   ): Promise<BackInStockSubscription[]> {

@@ -109,3 +109,15 @@ export class BackInStockQueryDto {
   @IsOptional()
   asc?: number;
 }
+
+export class StorefrontBackInStockDto {
+  @IsString()
+  @IsNotEmpty()
+  @ApiProperty()
+  variantId!: string;
+
+  @IsString()
+  @IsOptional()
+  @ApiProperty({ required: false })
+  email?: string;
+}
