@@ -5,6 +5,7 @@ jest.mock('@shopify/shopify-api/adapters/node', () => ({}), {
 import {
   CANCEL_REQUEST_TAG,
   CUSTOMER_CANCELLED_TAG,
+  editRequestPlan,
   orderState,
   RETURN_REQUEST_TAG,
   STAFF_EMAIL,
@@ -198,6 +199,90 @@ describe('orderState', () => {
   });
 });
 
+const lineItems = (catan = 2, azul = 1) => ({
+  nodes: [
+    { id: 'gid://shopify/LineItem/1', name: 'Catan', currentQuantity: catan },
+    { id: 'gid://shopify/LineItem/2', name: 'Azul', currentQuantity: azul },
+  ],
+});
+const editRequest = (
+  removals: [string, string, number][],
+  status = 'REQUESTED',
+) => ({
+  id: 'gid://shopify/RequestedOrderEdit/9',
+  status,
+  requestedAt: daysAgo(0),
+  lineItems: {
+    removals: {
+      nodes: removals.map(([id, name, quantity]) => ({
+        quantity,
+        resolvedQuantity: 0,
+        lineItem: { id: `gid://shopify/LineItem/${id}`, name },
+      })),
+    },
+  },
+});
+const editedOrder = (
+  removals: [string, string, number][],
+  overrides: Record<string, any> = {},
+) =>
+  order({
+    lineItems: lineItems(),
+    requestedOrderEdits: { nodes: [editRequest(removals)] },
+    ...overrides,
+  });
+const WHOLE: [string, string, number][] = [
+  ['1', 'Catan', 2],
+  ['2', 'Azul', 1],
+];
+
+describe('editRequestPlan', () => {
+  it('cancels a whole-order request before the label', () => {
+    const plan = editRequestPlan(editedOrder(WHOLE), NOW);
+    expect(plan.action).toBe('cancel');
+    expect(plan.openRequestIds).toEqual(['gid://shopify/RequestedOrderEdit/9']);
+  });
+
+  it('turns it into a cancel request once the label exists', () => {
+    const plan = editRequestPlan(
+      editedOrder(WHOLE, { fulfillments: [fulfillment()] }),
+      NOW,
+    );
+    expect(plan.action).toBe('request');
+    expect(plan.wholeOrder).toBe(true);
+  });
+
+  it('never auto-cancels a partial request', () => {
+    const plan = editRequestPlan(editedOrder([['1', 'Catan', 1]]), NOW);
+    expect(plan).toMatchObject({ action: 'request', wholeOrder: false });
+  });
+
+  it('does nothing twice or for closed requests and cancelled orders', () => {
+    expect(
+      editRequestPlan(
+        editedOrder(WHOLE, {
+          fulfillments: [fulfillment()],
+          tags: [CANCEL_REQUEST_TAG],
+        }),
+        NOW,
+      ).action,
+    ).toBe('none');
+    expect(
+      editRequestPlan(
+        order({
+          lineItems: lineItems(),
+          requestedOrderEdits: { nodes: [editRequest(WHOLE, 'RESOLVED')] },
+        }),
+        NOW,
+      ).action,
+    ).toBe('none');
+    expect(
+      editRequestPlan(editedOrder(WHOLE, { cancelledAt: daysAgo(0) }), NOW)
+        .action,
+    ).toBe('none');
+  });
+});
+
 describe('StorefrontOrdersService', () => {
   const setup = (shopifyOrder: any) => {
     const calls: { query: string; variables: any }[] = [];
@@ -210,6 +295,8 @@ describe('StorefrontOrdersService', () => {
           return {
             orderCancel: { job: { id: 'j' }, orderCancelUserErrors: [] },
           };
+        if (query.includes('requestedOrderEditResolve'))
+          return { requestedOrderEditResolve: { userErrors: [] } };
         if (query.includes('returnRequest'))
           return {
             returnRequest: {
@@ -326,5 +413,41 @@ describe('StorefrontOrdersService', () => {
         reason: '',
       }),
     ).rejects.toMatchObject({ status: 400 });
+  });
+
+  it('cancels a whole-order Shopify request and resolves it', async () => {
+    const { service, calls, notificationService } = setup(editedOrder(WHOLE));
+    await service.handleRequestedEditWebhook({ data: { order_id: 500 } });
+    expect(calls.some((c) => c.query.includes('orderCancel'))).toBe(true);
+    const resolve = calls.find((c) =>
+      c.query.includes('requestedOrderEditResolve'),
+    );
+    expect(resolve.variables.input.id).toBe(
+      'gid://shopify/RequestedOrderEdit/9',
+    );
+    expect(notificationService.createNotification).toHaveBeenCalledWith(
+      expect.objectContaining({
+        message: expect.objectContaining({ key: 'OnlineOrderCancelled' }),
+      }),
+    );
+  });
+
+  it('records a Shopify request after the label as a cancel request', async () => {
+    const { service, calls, notificationService } = setup(
+      editedOrder(WHOLE, { fulfillments: [fulfillment()] }),
+    );
+    await service.processEditRequests('500');
+    expect(calls.some((c) => c.query.includes('orderCancel'))).toBe(false);
+    const tag = calls.find((c) => c.query.includes('tagsAdd'));
+    expect(tag.variables.tags).toEqual([CANCEL_REQUEST_TAG]);
+    const note = calls.find((c) => c.query.includes('orderUpdate'));
+    expect(note.variables.input.note).toMatch(/2 × Catan, 1 × Azul$/);
+    expect(notificationService.createNotification).toHaveBeenCalledWith(
+      expect.objectContaining({
+        message: expect.objectContaining({
+          key: 'OnlineOrderCancelRequested',
+        }),
+      }),
+    );
   });
 });

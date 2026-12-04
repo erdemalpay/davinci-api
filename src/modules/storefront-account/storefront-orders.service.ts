@@ -6,6 +6,8 @@ import {
   OnModuleInit,
 } from '@nestjs/common';
 import { InjectModel } from '@nestjs/mongoose';
+import { OnEvent } from '@nestjs/event-emitter';
+import { Cron } from '@nestjs/schedule';
 import { Model } from 'mongoose';
 import { staffAlertTemplateSeed } from '../mail/mail.seeder';
 import { MailTemplate, MailType } from '../mail/mail.schema';
@@ -15,6 +17,11 @@ import {
   NotificationType,
 } from '../notification/notification.dto';
 import { NotificationService } from '../notification/notification.service';
+import {
+  REQUESTED_ORDER_EDIT_API_VERSION,
+  REQUESTED_ORDER_EDIT_WEBHOOK_PATH,
+  SHOPIFY_REQUESTED_ORDER_EDIT_CREATED,
+} from '../shopify/shopify-requested-edit.events';
 import { ShopifyService } from '../shopify/shopify.service';
 import { RoleEnum } from '../user/user.dto';
 import { cleanText, customerGid } from './storefront-account.service';
@@ -30,6 +37,10 @@ import {
 // - delivered: a return request (Shopify return awaiting approval) within
 //   RETURN_DAYS; we pay the return shipping once we approve it.
 // Every action alerts the team in the panel and at STAFF_EMAIL.
+// Shopify's own customer account also lets buyers request the removal of
+// unfulfilled items (RequestedOrderEdit, 2026-10). Those follow the same
+// rules (decided 2026-12-04): whole order, no label -> cancelled right away;
+// otherwise it becomes a cancel request for the team.
 
 export const RETURN_DAYS = 14;
 // Pax reports "delivered" to Shopify; if that never arrives we treat the
@@ -249,6 +260,82 @@ export function orderState(order: any, now = new Date()): OrderState {
   };
 }
 
+const REQUESTED_EDIT_FIELDS = `
+  lineItems(first: 100) { nodes { id name currentQuantity } }
+  requestedOrderEdits(first: 10) {
+    nodes {
+      id
+      status
+      requestedAt
+      lineItems {
+        removals(first: 100) {
+          nodes { quantity resolvedQuantity lineItem { id name } }
+        }
+      }
+    }
+  }
+`;
+
+export type EditRequestAction = 'none' | 'cancel' | 'request';
+
+export interface EditRequestPlan {
+  action: EditRequestAction;
+  openRequestIds: string[];
+  items: { name: string; quantity: number }[];
+  wholeOrder: boolean;
+}
+
+/**
+ * Pure: what to do with the buyer's open Shopify edit requests. Whole order
+ * and no label -> cancel; anything else open -> a cancel request for the
+ * team, unless the order already carries one.
+ */
+export function editRequestPlan(order: any, now = new Date()): EditRequestPlan {
+  const open = (order?.requestedOrderEdits?.nodes ?? []).filter(
+    (r: any) => r?.status === 'REQUESTED',
+  );
+  const requested: Record<string, number> = {};
+  const items: { name: string; quantity: number }[] = [];
+  for (const r of open) {
+    for (const rm of r.lineItems?.removals?.nodes ?? []) {
+      const quantity = (rm?.quantity ?? 0) - (rm?.resolvedQuantity ?? 0);
+      const id = rm?.lineItem?.id;
+      if (!id || quantity <= 0) continue;
+      requested[id] = (requested[id] ?? 0) + quantity;
+      items.push({ name: rm.lineItem.name ?? '', quantity });
+    }
+  }
+  const remaining = (order?.lineItems?.nodes ?? []).filter(
+    (li: any) => (li?.currentQuantity ?? 0) > 0,
+  );
+  const wholeOrder =
+    remaining.length > 0 &&
+    remaining.every(
+      (li: any) => (requested[li.id] ?? 0) >= (li.currentQuantity ?? 0),
+    );
+  const plan: EditRequestPlan = {
+    action: 'none',
+    openRequestIds: open.map((r: any) => r.id),
+    items,
+    wholeOrder,
+  };
+  const financial = order?.displayFinancialStatus;
+  if (
+    !items.length ||
+    !order ||
+    order.cancelledAt ||
+    financial === 'REFUNDED' ||
+    financial === 'VOIDED'
+  ) {
+    return plan;
+  }
+  if (wholeOrder && orderState(order, now).stage === 'cancel') {
+    return { ...plan, action: 'cancel' };
+  }
+  if ((order.tags ?? []).includes(CANCEL_REQUEST_TAG)) return plan;
+  return { ...plan, action: 'request' };
+}
+
 type StaffAlert = {
   order: any;
   headline: string;
@@ -278,6 +365,14 @@ export class StorefrontOrdersService implements OnModuleInit {
       );
     } catch (error) {
       this.logger.error('Staff alert mail template could not be saved', error);
+    }
+    if (process.env.NODE_ENV === 'production') {
+      this.ensureEditRequestWebhook().catch((error) =>
+        this.logger.error(
+          'requested_order_edit webhook could not be subscribed',
+          error,
+        ),
+      );
     }
   }
 
@@ -328,30 +423,11 @@ export class StorefrontOrdersService implements OnModuleInit {
           : 'Bu sipariş artık iptal edilemiyor.',
       );
     }
-    const data = await this.shopifyService.adminGraphQL<any>(
-      `mutation StorefrontCancel($orderId: ID!, $staffNote: String) {
-        orderCancel(
-          orderId: $orderId
-          reason: CUSTOMER
-          restock: true
-          notifyCustomer: true
-          refundMethod: { originalPaymentMethodsRefund: true }
-          staffNote: $staffNote
-        ) {
-          job { id }
-          orderCancelUserErrors { field message code }
-        }
-      }`,
-      {
-        orderId: order.id,
-        staffNote: "Müşteri kutuoyunual.com Siparişlerim'den iptal etti.",
-      },
+    const cancelled = await this.cancelOrder(
+      order,
+      "Müşteri kutuoyunual.com Siparişlerim'den iptal etti.",
     );
-    const errors = data?.orderCancel?.orderCancelUserErrors ?? [];
-    if (errors.length) {
-      this.logger.error(
-        `Customer cancel of ${order.name} failed: ${JSON.stringify(errors)}`,
-      );
+    if (!cancelled) {
       throw badRequest(
         'Sipariş şu an iptal edilemedi. Lütfen destek@davinciboardgame.com adresine yaz.',
       );
@@ -485,6 +561,217 @@ export class StorefrontOrdersService implements OnModuleInit {
     });
     const after = orderState(await this.ownedOrder(customerId, orderId));
     return { ok: true, order: after };
+  }
+
+  /** Cancel + restock + refund to the original payment; false on errors. */
+  private async cancelOrder(order: any, staffNote: string): Promise<boolean> {
+    const data = await this.shopifyService.adminGraphQL<any>(
+      `mutation StorefrontCancel($orderId: ID!, $staffNote: String) {
+        orderCancel(
+          orderId: $orderId
+          reason: CUSTOMER
+          restock: true
+          notifyCustomer: true
+          refundMethod: { originalPaymentMethodsRefund: true }
+          staffNote: $staffNote
+        ) {
+          job { id }
+          orderCancelUserErrors { field message code }
+        }
+      }`,
+      { orderId: order.id, staffNote },
+    );
+    const errors = data?.orderCancel?.orderCancelUserErrors ?? [];
+    if (errors.length) {
+      this.logger.error(
+        `Customer cancel of ${order.name} failed: ${JSON.stringify(errors)}`,
+      );
+      return false;
+    }
+    return true;
+  }
+
+  // ------------------------------------- Shopify buyer-requested order edits
+
+  private readonly editsInProgress = new Set<string>();
+
+  @OnEvent(SHOPIFY_REQUESTED_ORDER_EDIT_CREATED)
+  async handleRequestedEditWebhook({ data }: { data: any }) {
+    const orderId = numericId(data?.order_id ?? data?.admin_graphql_api_id);
+    if (!/^\d+$/.test(orderId)) return;
+    await this.processEditRequests(orderId);
+  }
+
+  // Backup for missed webhooks (and requests made before this existed).
+  @Cron('0 */10 * * * *')
+  async sweepEditRequests() {
+    if (process.env.NODE_ENV !== 'production') return;
+    try {
+      const data = await this.shopifyService.adminGraphQL<any>(
+        `query OpenRequestedEdits {
+          orders(first: 50, query: "requested_order_edit_status:requested") {
+            nodes { id }
+          }
+        }`,
+        {},
+        undefined,
+        REQUESTED_ORDER_EDIT_API_VERSION,
+      );
+      for (const o of data?.orders?.nodes ?? []) {
+        await this.processEditRequests(numericId(o.id));
+      }
+    } catch (error) {
+      this.logger.error('Requested order edit sweep failed', error);
+    }
+  }
+
+  private async loadOrderWithEdits(orderId: string) {
+    const data = await this.shopifyService.adminGraphQL<any>(
+      `query StorefrontOrderEdits($id: ID!) {
+        order(id: $id) { ${ORDER_FIELDS} ${REQUESTED_EDIT_FIELDS} }
+      }`,
+      { id: orderGid(orderId) },
+      undefined,
+      REQUESTED_ORDER_EDIT_API_VERSION,
+    );
+    return data?.order ?? null;
+  }
+
+  async processEditRequests(orderId: string) {
+    // The webhook and the sweep may hit the same order at once.
+    if (this.editsInProgress.has(orderId)) return;
+    this.editsInProgress.add(orderId);
+    try {
+      const order = await this.loadOrderWithEdits(orderId);
+      const plan = editRequestPlan(order);
+      if (plan.action === 'none') return;
+      const itemLines = plan.items.map((i) => `- ${i.quantity} × ${i.name}`);
+
+      let reason: string;
+      if (plan.action === 'cancel') {
+        const cancelled = await this.cancelOrder(
+          order,
+          'Müşteri Shopify hesabından siparişin iptalini istedi; kargo etiketi olmadığı için otomatik iptal edildi.',
+        );
+        if (cancelled) {
+          await this.resolveEditRequests(order, plan.openRequestIds);
+          await this.addTags(order.id, [CUSTOMER_CANCELLED_TAG]);
+          await this.alertStaff({
+            order,
+            headline: `Müşteri siparişi iptal etti: ${order.name}`,
+            messageKey: 'OnlineOrderCancelled',
+            lines: [
+              'Müşteri Shopify hesabındaki sipariş sayfasından iptal istedi. Kargo etiketi olmadığı için sipariş otomatik iptal edildi; ödeme iadesi ve stok iadesi yapıldı.',
+            ],
+          });
+          return;
+        }
+        const fresh = await this.loadOrderWithEdits(orderId);
+        if (!fresh || fresh.cancelledAt) return;
+        reason =
+          'Otomatik iptal denendi ama Shopify iptali kabul etmedi; siparişi elle iptal edin.';
+      } else if (!plan.wholeOrder) {
+        reason =
+          'Müşteri siparişteki bazı ürünlerin çıkarılmasını istedi (kısmi iptal). Kargo etiketi varsa Pax’ta silin; ürünleri Shopify’da siparişi düzenleyerek çıkarın ya da müşteriye dönün.';
+      } else {
+        reason =
+          'Kargo etiketi oluşmuş bir sipariş için müşteri iptal istedi. Paket kargoya verilmediyse Pax’ta etiketi silip siparişi iptal edin; verildiyse müşteriye dönün.';
+      }
+
+      await this.appendNote(
+        order,
+        `İptal talebi, Shopify müşteri hesabından (${istanbulTime(
+          new Date(),
+        )}): ${plan.items.map((i) => `${i.quantity} × ${i.name}`).join(', ')}`,
+      );
+      await this.addTags(order.id, [CANCEL_REQUEST_TAG]);
+      await this.alertStaff({
+        order,
+        headline: `İptal talebi: ${order.name}`,
+        messageKey: 'OnlineOrderCancelRequested',
+        lines: [
+          reason,
+          "Talep Shopify'da siparişin üstünde açık duruyor; işlem bitince orada çözüldü ya da reddedildi olarak kapatın.",
+          'İstenen ürünler:',
+          ...itemLines,
+        ],
+      });
+    } catch (error) {
+      this.logger.error(
+        `Requested order edit of order ${orderId} could not be handled`,
+        error,
+      );
+    } finally {
+      this.editsInProgress.delete(orderId);
+    }
+  }
+
+  private async resolveEditRequests(order: any, ids: string[]) {
+    for (const id of ids) {
+      try {
+        await this.shopifyService.adminGraphQL(
+          `mutation StorefrontResolveEdit($input: RequestedOrderEditResolveInput!) {
+            requestedOrderEditResolve(input: $input) {
+              userErrors { field message }
+            }
+          }`,
+          { input: { id } },
+          'requestedOrderEditResolve.userErrors',
+          REQUESTED_ORDER_EDIT_API_VERSION,
+        );
+      } catch (error) {
+        // The order is cancelled either way; the request just stays open.
+        this.logger.warn(
+          `Could not resolve edit request ${id} of ${order.name}: ${error?.message}`,
+        );
+      }
+    }
+  }
+
+  // Subscribes requested_order_edit/created next to the existing order
+  // webhooks (same host), so no URL has to be configured anywhere.
+  private async ensureEditRequestWebhook() {
+    const v = REQUESTED_ORDER_EDIT_API_VERSION;
+    const data = await this.shopifyService.adminGraphQL<any>(
+      `query StorefrontWebhooks {
+        webhookSubscriptions(first: 100) { nodes { topic uri } }
+      }`,
+      {},
+      undefined,
+      v,
+    );
+    const subs = data?.webhookSubscriptions?.nodes ?? [];
+    if (subs.some((w: any) => w.topic === 'REQUESTED_ORDER_EDIT_CREATED')) {
+      return;
+    }
+    const sibling = subs.find((w: any) =>
+      /\/shopify\/order-cancel-webhook$/.test(w.uri ?? ''),
+    );
+    if (!sibling) {
+      this.logger.warn(
+        'No order-cancel webhook found; requested_order_edit/created not subscribed',
+      );
+      return;
+    }
+    const uri = sibling.uri.replace(
+      /\/shopify\/order-cancel-webhook$/,
+      REQUESTED_ORDER_EDIT_WEBHOOK_PATH,
+    );
+    await this.shopifyService.adminGraphQL(
+      `mutation StorefrontEditWebhook($sub: WebhookSubscriptionInput!) {
+        webhookSubscriptionCreate(
+          topic: REQUESTED_ORDER_EDIT_CREATED
+          webhookSubscription: $sub
+        ) {
+          webhookSubscription { id }
+          userErrors { field message }
+        }
+      }`,
+      { sub: { uri, format: 'JSON' } },
+      'webhookSubscriptionCreate.userErrors',
+      v,
+    );
+    this.logger.log(`Subscribed requested_order_edit/created -> ${uri}`);
   }
 
   private async addTags(orderGidValue: string, tags: string[]) {
