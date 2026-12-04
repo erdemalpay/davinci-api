@@ -50,6 +50,20 @@ describe('ShopifyWebhookGuard', () => {
     expect(guard.canActivate(context)).toBe(true);
   });
 
+  it('accepts app-made webhooks while the admin webhook secret is set', () => {
+    const guard = guardWith({
+      SHOPIFY_STAGING_WEBHOOK_SECRET: secret,
+      SHOPIFY_STAGING_API_SECRET: 'app-secret',
+    });
+    const admin = contextWith({ [SHOPIFY_HMAC_HEADER]: sign(body) });
+    const app = contextWith({
+      [SHOPIFY_HMAC_HEADER]: sign(body, 'app-secret'),
+    });
+
+    expect(guard.canActivate(admin)).toBe(true);
+    expect(guard.canActivate(app)).toBe(true);
+  });
+
   it('rejects a request without a signature', () => {
     const guard = guardWith({ SHOPIFY_STAGING_WEBHOOK_SECRET: secret });
 

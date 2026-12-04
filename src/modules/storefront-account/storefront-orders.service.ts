@@ -6,6 +6,7 @@ import {
   OnModuleInit,
 } from '@nestjs/common';
 import { InjectModel } from '@nestjs/mongoose';
+import * as config from 'config';
 import { OnEvent } from '@nestjs/event-emitter';
 import { Cron } from '@nestjs/schedule';
 import { Model } from 'mongoose';
@@ -728,9 +729,15 @@ export class StorefrontOrdersService implements OnModuleInit {
     }
   }
 
-  // Subscribes requested_order_edit/created next to the existing order
-  // webhooks (same host), so no URL has to be configured anywhere.
+  // The order webhooks were made in the Shopify admin; this one belongs to
+  // the app (the admin list has no requested order edit event), pointed at
+  // config publicApiUrl. Created once, on boot.
   private async ensureEditRequestWebhook() {
+    const base = config.has('publicApiUrl')
+      ? String(config.get('publicApiUrl')).replace(/\/+$/, '')
+      : '';
+    if (!base) return;
+    const uri = `${base}${REQUESTED_ORDER_EDIT_WEBHOOK_PATH}`;
     const v = REQUESTED_ORDER_EDIT_API_VERSION;
     const data = await this.shopifyService.adminGraphQL<any>(
       `query StorefrontWebhooks {
@@ -741,22 +748,13 @@ export class StorefrontOrdersService implements OnModuleInit {
       v,
     );
     const subs = data?.webhookSubscriptions?.nodes ?? [];
-    if (subs.some((w: any) => w.topic === 'REQUESTED_ORDER_EDIT_CREATED')) {
+    if (
+      subs.some(
+        (w: any) => w.topic === 'REQUESTED_ORDER_EDIT_CREATED' && w.uri === uri,
+      )
+    ) {
       return;
     }
-    const sibling = subs.find((w: any) =>
-      /\/shopify\/order-cancel-webhook$/.test(w.uri ?? ''),
-    );
-    if (!sibling) {
-      this.logger.warn(
-        'No order-cancel webhook found; requested_order_edit/created not subscribed',
-      );
-      return;
-    }
-    const uri = sibling.uri.replace(
-      /\/shopify\/order-cancel-webhook$/,
-      REQUESTED_ORDER_EDIT_WEBHOOK_PATH,
-    );
     await this.shopifyService.adminGraphQL(
       `mutation StorefrontEditWebhook($sub: WebhookSubscriptionInput!) {
         webhookSubscriptionCreate(

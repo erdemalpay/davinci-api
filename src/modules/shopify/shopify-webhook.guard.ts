@@ -21,23 +21,25 @@ export const ShopifyWebhook = () =>
 @Injectable()
 export class ShopifyWebhookGuard implements CanActivate {
   private readonly logger = new Logger(ShopifyWebhookGuard.name);
-  private readonly secret: string;
+  private readonly secrets: string[];
   private readonly enforce: boolean;
 
   constructor(configService: ConfigService) {
     const isProduction = process.env.NODE_ENV === 'production';
     // Webhooks created from the Shopify admin are signed with a separate
     // secret; webhooks created by the app are signed with the app secret.
-    this.secret =
+    // Both kinds exist (the order webhooks are admin-made, the requested
+    // order edit one is the app's), so either secret is accepted.
+    this.secrets = [
       configService.get<string>(
         isProduction
           ? 'SHOPIFY_WEBHOOK_SECRET'
           : 'SHOPIFY_STAGING_WEBHOOK_SECRET',
-      ) ||
+      ),
       configService.get<string>(
         isProduction ? 'SHOPIFY_API_SECRET' : 'SHOPIFY_STAGING_API_SECRET',
-      ) ||
-      '';
+      ),
+    ].filter((secret): secret is string => !!secret);
     // Set to "false" to only log failures while verifying the secret on a
     // new environment, so that real orders are not rejected.
     this.enforce =
@@ -50,10 +52,12 @@ export class ShopifyWebhookGuard implements CanActivate {
     const rawBody: Buffer | undefined = request.rawBody;
 
     if (
-      isValidShopifyHmac(
-        rawBody,
-        typeof signature === 'string' ? signature : undefined,
-        this.secret,
+      this.secrets.some((secret) =>
+        isValidShopifyHmac(
+          rawBody,
+          typeof signature === 'string' ? signature : undefined,
+          secret,
+        ),
       )
     ) {
       return true;
