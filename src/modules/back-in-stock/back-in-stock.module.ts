@@ -11,6 +11,8 @@ import {
   BackInStockSubscriptionSchema,
 } from './back-in-stock.schema';
 import { BackInStockService } from './back-in-stock.service';
+import { StorefrontBackInStockController } from './storefront-back-in-stock.controller';
+import { StorefrontBackInStockService } from './storefront-back-in-stock.service';
 
 const mongooseModule = MongooseModule.forFeatureAsync([
   createAutoIncrementConfig(
@@ -27,8 +29,8 @@ const mongooseModule = MongooseModule.forFeatureAsync([
     MailModule,
     WebSocketModule,
   ],
-  providers: [BackInStockService],
-  controllers: [BackInStockController],
+  providers: [BackInStockService, StorefrontBackInStockService],
+  controllers: [BackInStockController, StorefrontBackInStockController],
   exports: [BackInStockService],
 })
 export class BackInStockModule {}
