@@ -8,6 +8,7 @@ import {
 } from '../loyalty/loyalty.events';
 import { Public } from '../auth/public.decorator';
 import { CreateAutomaticBxgyDiscountDto, CreateAutomaticOrderDiscountDto, CreateAutomaticProductDiscountDto, CreateBxgyDiscountDto, CreateFreeShippingDiscountDto, CreateOrderDiscountDto, CreateProductDiscountDto, UpdateAutomaticBxgyDiscountDto, UpdateAutomaticOrderDiscountDto, UpdateAutomaticProductDiscountDto, UpdateBxgyDiscountDto, UpdateFreeShippingDiscountDto, UpdateOrderDiscountDto, UpdateProductDiscountDto } from './shopify.dto';
+import { SHOPIFY_REQUESTED_ORDER_EDIT_CREATED } from './shopify-requested-edit.events';
 import { ShopifyWebhook } from './shopify-webhook.guard';
 import { ShopifyService } from './shopify.service';
 
@@ -185,6 +186,14 @@ export class ShopifyController {
         error,
       );
     });
+    return { received: true };
+  }
+
+  // Answered right away; StorefrontOrdersService handles it in the background.
+  @ShopifyWebhook()
+  @Post('/requested-order-edit-webhook')
+  requestedOrderEditWebHook(@Body() data?: any) {
+    this.emitWebhookEvent(SHOPIFY_REQUESTED_ORDER_EDIT_CREATED, data);
     return { received: true };
   }
 

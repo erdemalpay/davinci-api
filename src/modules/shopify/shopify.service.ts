@@ -364,10 +364,13 @@ export class ShopifyService {
     });
   }
 
-  private async getGraphQLClient() {
+  private async getGraphQLClient(apiVersion?: string) {
     const shopify = await this.getShopifyInstance();
     const session = await this.getSession();
-    return new shopify.clients.Graphql({ session });
+    return new shopify.clients.Graphql({
+      session,
+      ...(apiVersion ? { apiVersion: apiVersion as ApiVersion } : {}),
+    });
   }
 
   /** Shopify admin link of an order, for staff emails. */
@@ -390,9 +393,12 @@ export class ShopifyService {
     query: string,
     variables?: Record<string, any>,
     userErrorsPath?: string,
+    // Newer than the SDK's default, for fields only a later version has
+    // (e.g. buyer-requested order edits, 2026-10).
+    apiVersion?: string,
   ): Promise<T> {
     const response: any = await this.executeGraphQLRequest(async () => {
-      const client = await this.getGraphQLClient();
+      const client = await this.getGraphQLClient(apiVersion);
       return await client.request(query, { variables: variables ?? {} });
     });
     this.handleGraphQLErrors(response, userErrorsPath);
