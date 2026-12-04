@@ -381,6 +381,11 @@ export class ShopifyService {
    * Runs an Admin GraphQL request for other modules (token refresh and
    * throttling retries included) and throws on GraphQL or user errors.
    */
+  /** The shop's myshopify domain (e.g. stored on back-in-stock subscriptions). */
+  storeDomain(): string {
+    return this.storeUrl;
+  }
+
   async adminGraphQL<T = any>(
     query: string,
     variables?: Record<string, any>,
