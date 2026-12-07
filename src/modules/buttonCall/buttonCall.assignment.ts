@@ -343,8 +343,8 @@ export function upstairsTableCount(table: {
   return isUpstairsTableName(table.name) ? 1 : 0;
 }
 
-// The upstairs duty passes to another free game master every 2 hours.
-export const UPSTAIRS_DUTY_ROTATE_SECONDS = 2 * 3600;
+// The upstairs duty passes to another free game master every 3 hours.
+export const UPSTAIRS_DUTY_ROTATE_SECONDS = 3 * 3600;
 
 // "Üstçü" (upstairs duty): someone stays upstairs once more than 6
 // upstairs tables are open, and goes back to normal below 6. Only with more
