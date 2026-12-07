@@ -39,6 +39,43 @@ describe('instagramUrl doğrulaması', () => {
       expect(await validate(dto)).toHaveLength(0);
     }
   });
+
+  it('kullanıcı adını profil linkine çevirir', async () => {
+    for (const instagramUrl of [
+      'simeranya81',
+      ' @simeranya81 ',
+      'instagram.com/simeranya81',
+      'http://www.instagram.com/simeranya81/?igsh=abc',
+    ]) {
+      const dto = plainToInstance(CreateGiftRecipientDto, {
+        name: 'Nefes',
+        instagramUrl,
+      });
+      expect(dto.instagramUrl).toBe('https://www.instagram.com/simeranya81');
+      expect(await validate(dto)).toHaveLength(0);
+    }
+  });
+
+  it('güncellemede de kullanıcı adını çevirir', async () => {
+    const body = await updateBodyPipe.transform(
+      { name: 'Nefes', instagramUrl: '@simeranya81' },
+      { type: 'body', metatype: UpdateGiftRecipientDto },
+    );
+    expect(body.instagramUrl).toBe('https://www.instagram.com/simeranya81');
+  });
+
+  it('kullanıcı adı olmayan değeri çevirmez ve reddeder', async () => {
+    for (const instagramUrl of [
+      'javascript:alert(1)',
+      'http://example.com/simeranya81',
+    ]) {
+      const dto = plainToInstance(CreateGiftRecipientDto, {
+        name: 'Nefes',
+        instagramUrl,
+      });
+      expect(await validate(dto)).toHaveLength(1);
+    }
+  });
 });
 
 describe('hediye türü doğrulaması', () => {

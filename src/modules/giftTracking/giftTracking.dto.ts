@@ -1,6 +1,6 @@
 import { ValidationPipe } from '@nestjs/common';
 import { PartialType } from '@nestjs/swagger';
-import { Type } from 'class-transformer';
+import { Transform, Type } from 'class-transformer';
 import {
   ArrayNotEmpty,
   IsArray,
@@ -19,6 +19,20 @@ import {
 
 const GIFT_SHARE_STATUSES = ['WAITING', 'SHARED', 'NOT_SHARED'];
 const GIFT_TYPES = ['GIFT', 'LOAN', 'RAFFLE'];
+
+// Personel sadece kullanıcı adını (simeranya81, @simeranya81, instagram.com/simeranya81) yazabilsin diye profil linkine çevrilir
+const toInstagramUrl = (value: unknown) => {
+  if (typeof value !== 'string') return value;
+  const trimmed = value.trim();
+  if (!trimmed || trimmed.startsWith('https://')) return trimmed;
+  const username = trimmed
+    .replace(/^(?:https?:\/\/)?(?:www\.)?instagram\.com\//i, '')
+    .replace(/^@/, '')
+    .replace(/[/?#].*$/, '');
+  return /^[\w.]+$/.test(username)
+    ? `https://www.instagram.com/${username}`
+    : trimmed;
+};
 
 export class CreateGiftTagDto {
   @IsString()
@@ -51,6 +65,7 @@ export class CreateGiftRecipientDto {
 
   // Panelde link olarak açıldığı için sadece https
   @IsOptional()
+  @Transform(({ value }) => toInstagramUrl(value))
   @IsString()
   @Matches(/^$|^https:\/\//, {
     message: 'instagramUrl must start with https://',
