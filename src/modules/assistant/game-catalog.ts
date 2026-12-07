@@ -110,12 +110,12 @@ export const toCatalogGame = (
 const toWords = (text: string) =>
   text
     .toLocaleLowerCase('tr-TR')
-    .replace(/ı/g, 'i')
+    .replaceAll('ı', 'i')
     .normalize('NFD')
     .replace(/\p{M}/gu, '')
     .replace(/[^\p{L}\p{N}]+/gu, ' ')
     .trim();
-const normalizeName = (name: string) => toWords(name).replace(/ /g, '');
+const normalizeName = (name: string) => toWords(name).replaceAll(' ', '');
 
 // Levenshtein: bir adı diğerine çevirmek için gereken harf değişikliği sayısı.
 const editDistance = (a: string, b: string): number => {
@@ -171,7 +171,7 @@ export function findNamedGames(
     .filter((game) =>
       [game.name, game.name.split(':')[0]].map(toWords).some((name) => {
         if (name.length < 3) return false;
-        const suffix = name.length < 5 ? '' : '\\p{L}{0,4}';
+        const suffix = name.length < 5 ? '' : String.raw`\p{L}{0,4}`;
         return new RegExp(` ${name}${suffix} `, 'u').test(message);
       }),
     )

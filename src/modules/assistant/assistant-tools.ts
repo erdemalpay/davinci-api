@@ -137,12 +137,17 @@ const parseSearch = (input: Input): SearchQuery => ({
   excludeIds: intList(input.excludeIds),
 });
 
-export const difficultyLabel = (w: number) =>
-  !w ? 'unknown' : w <= 2 ? 'easy' : w < 2.8 ? 'medium' : 'hard';
+export const difficultyLabel = (w: number) => {
+  if (!w) return 'unknown';
+  if (w <= 2) return 'easy';
+  return w < 2.8 ? 'medium' : 'hard';
+};
 
 // Bazı oyunların süresi ya da oyuncu sayısı girilmemiş (0): müşteriye "0 dk" denmez.
-export const range = (min: number, max: number) =>
-  !max ? '?' : min === max ? `${min}` : `${min}-${max}`;
+export const range = (min: number, max: number) => {
+  if (!max) return '?';
+  return min === max ? `${min}` : `${min}-${max}`;
+};
 
 const summary = (g: CatalogGame) => ({
   id: g.id,

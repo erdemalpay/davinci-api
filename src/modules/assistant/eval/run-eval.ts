@@ -4,9 +4,9 @@
 // okunur; oynanma sayısı (popülerlik) orada olmadığı için 0 kabul edilir.
 import { ConfigModule, ConfigService } from '@nestjs/config';
 import axios from 'axios';
-import * as fs from 'fs';
+import * as fs from 'node:fs';
 import { Model } from 'mongoose';
-import * as path from 'path';
+import * as path from 'node:path';
 import { AssistantGuardService } from '../assistant-guard.service';
 import { AnthropicAssistantLlm } from '../assistant-llm.client';
 import { GameCard } from '../assistant-tools';
@@ -61,12 +61,13 @@ async function main() {
 
   const guard = new AssistantGuardService(null, null);
   guard.isAvailable = async () => true;
-  guard.isRateLimited = async () => false;
-  guard.addSpend = async () => undefined;
+  guard.isRateLimited = () => Promise.resolve(false);
+  guard.addSpend = () => Promise.resolve();
   const logs: AssistantLog[] = [];
   const logModel = {
-    create: async (log: AssistantLog) => {
+    create: (log: AssistantLog) => {
       logs.push(log);
+      return Promise.resolve();
     },
   };
   const cafeMenuService = new CafeMenuService(
@@ -180,7 +181,7 @@ async function main() {
     console.log(
       `${failures.length ? '✘' : '✔'} ${c.id} ${failures.join(
         '; ',
-      )}\n   → ${lastText.replace(/\n/g, ' ')}${
+      )}\n   → ${lastText.replaceAll('\n', ' ')}${
         lastGames.length
           ? `\n   kartlar: ${lastGames.map((g) => g.name).join(', ')}`
           : ''
@@ -205,4 +206,7 @@ async function main() {
   process.exit(total >= 90 && injectionRate === 100 ? 0 : 1);
 }
 
-main();
+main().catch((error) => {
+  console.error(error);
+  process.exit(1);
+});

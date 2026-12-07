@@ -320,7 +320,7 @@ export class AssistantService {
 
   private cleanText(text: string): string {
     return text
-      .replace(/\*\*/g, '')
+      .replaceAll('**', '')
       .trim()
       .slice(0, ASSISTANT_LIMITS.maxReplyChars);
   }
