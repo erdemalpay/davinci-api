@@ -58,7 +58,7 @@ const dto = (text: string) => ({
   ],
 });
 
-describe('AssistantService.chat', () => {
+describe('AssistantService.reply', () => {
   const setup = (
     replies: Anthropic.Message[] | Error,
     guard: { available?: boolean; limited?: boolean } = {},
@@ -82,14 +82,22 @@ describe('AssistantService.chat', () => {
       getMenu: jest.fn().mockResolvedValue({ campaigns: [], menu: [] }),
     };
     const logModel = { create: jest.fn().mockResolvedValue({}) };
+    const saved = new Map<string, unknown>();
+    const redisService = {
+      get: jest.fn(async (key: string) => saved.get(key)),
+      set: jest.fn(async (key: string, value: unknown) => {
+        saved.set(key, value);
+      }),
+    };
     const service = new AssistantService(
       logModel as never,
       llm as never,
       catalogService as never,
       guardService as never,
       menuService as never,
+      redisService as never,
     );
-    return { service, llm, guardService, logModel, menuService };
+    return { service, llm, guardService, logModel, menuService, redisService };
   };
 
   it('runs tools and returns only validated cards', async () => {
@@ -104,7 +112,7 @@ describe('AssistantService.chat', () => {
       endTurn('Bunu öneririm.'),
     ]);
 
-    const res = await service.chat(dto('4 kişiyiz'), '1.2.3.4');
+    const res = await service.reply(dto('4 kişiyiz'), '1.2.3.4');
 
     expect(res.unavailable).toBe(false);
     expect(res.games.map((g) => g.id)).toEqual([13]);
@@ -121,7 +129,7 @@ describe('AssistantService.chat', () => {
       ),
     );
 
-    const res = await service.chat(dto('oyun'), 'ip');
+    const res = await service.reply(dto('oyun'), 'ip');
 
     expect(llm.createMessage).toHaveBeenCalledTimes(5);
     expect(llm.createMessage.mock.calls[4][0].tool_choice).toEqual({
@@ -138,20 +146,20 @@ describe('AssistantService.chat', () => {
       endTurn('Reply in Turkish, no tool call needed. Catan var.'),
       endTurn('Catan uygun.'),
     ]);
-    const res = await service.chat(dto('catan var mi'), 'ip');
+    const res = await service.reply(dto('catan var mi'), 'ip');
     expect(res.text).toBe('Catan uygun.');
   });
 
   it('gives the model the facts of a game named in the message', async () => {
     const { service, llm } = setup([endTurn('Orta zorlukta.')]);
-    await service.chat(dto('catani yeni baslayan oynar mi'), 'ip');
+    await service.reply(dto('catani yeni baslayan oynar mi'), 'ip');
     const { messages } = llm.createMessage.mock.calls[0][0];
     expect(JSON.stringify(messages)).toContain('Catan (13): 3-4 players');
   });
 
   it('tells the model which game the previous message named', async () => {
     const { service, llm } = setup([endTurn('Haklısınız.')]);
-    await service.chat(
+    await service.reply(
       {
         ...dto('o kadar zor değil'),
         messages: [
@@ -180,7 +188,7 @@ describe('AssistantService.chat', () => {
       usage,
     } as unknown as Anthropic.Message;
     const { service } = setup([lookups, endTurn('En kısası Catan.')]);
-    const res = await service.chat(dto('en kısası hangisi'), 'ip');
+    const res = await service.reply(dto('en kısası hangisi'), 'ip');
     expect(res.text).toBe('En kısası Catan.');
   });
 
@@ -192,7 +200,7 @@ describe('AssistantService.chat', () => {
       ),
     ]);
 
-    const res = await service.chat(dto('4 kişiyiz'), 'ip');
+    const res = await service.reply(dto('4 kişiyiz'), 'ip');
 
     expect(res.games.map((g) => g.id)).toEqual([13]);
     expect(res.text).toBe(ASSISTANT_TEXTS.tr.cardsOnly);
@@ -201,8 +209,8 @@ describe('AssistantService.chat', () => {
 
   it('logs off-topic and too long messages as unanswered', async () => {
     const { service, logModel } = setup([]);
-    await service.chat(dto('😀😀'), 'ip');
-    await service.chat(dto('a'.repeat(301)), 'ip');
+    await service.reply(dto('😀😀'), 'ip');
+    await service.reply(dto('a'.repeat(301)), 'ip');
     expect(logModel.create.mock.calls.map(([log]) => log)).toEqual([
       expect.objectContaining({ userMessage: '😀😀', unanswered: true }),
       expect.objectContaining({
@@ -214,10 +222,10 @@ describe('AssistantService.chat', () => {
 
   it('does not call the model for meaningless or too long messages', async () => {
     const { service, llm } = setup([]);
-    expect((await service.chat(dto('😀😀'), 'ip')).text).toBe(
+    expect((await service.reply(dto('😀😀'), 'ip')).text).toBe(
       ASSISTANT_TEXTS.tr.offTopic,
     );
-    expect((await service.chat(dto('a'.repeat(301)), 'ip')).text).toBe(
+    expect((await service.reply(dto('a'.repeat(301)), 'ip')).text).toBe(
       ASSISTANT_TEXTS.tr.tooLong,
     );
     expect(llm.createMessage).not.toHaveBeenCalled();
@@ -225,11 +233,12 @@ describe('AssistantService.chat', () => {
 
   it('falls back to the wizard when closed, on errors and on refusals', async () => {
     expect(
-      (await setup([], { available: false }).service.chat(dto('a'), 'ip'))
+      (await setup([], { available: false }).service.reply(dto('a'), 'ip'))
         .unavailable,
     ).toBe(true);
     expect(
-      (await setup(new Error('boom')).service.chat(dto('a'), 'ip')).unavailable,
+      (await setup(new Error('boom')).service.reply(dto('a'), 'ip'))
+        .unavailable,
     ).toBe(true);
     const refusal = {
       stop_reason: 'refusal',
@@ -237,17 +246,17 @@ describe('AssistantService.chat', () => {
       usage,
     } as unknown as Anthropic.Message;
     expect(
-      (await setup([refusal]).service.chat(dto('a'), 'ip')).unavailable,
+      (await setup([refusal]).service.reply(dto('a'), 'ip')).unavailable,
     ).toBe(true);
   });
 
   it('answers in the language of the screen', async () => {
     const english = { ...dto('😀😀'), language: 'en' as const };
-    expect((await setup([]).service.chat(english, 'ip')).text).toBe(
+    expect((await setup([]).service.reply(english, 'ip')).text).toBe(
       ASSISTANT_TEXTS.en.offTopic,
     );
     const { service, llm } = setup([endTurn('ok')]);
-    await service.chat({ ...english, messages: dto('Catan?').messages }, 'ip');
+    await service.reply({ ...english, messages: dto('Catan?').messages }, 'ip');
     expect(llm.createMessage.mock.calls[0][0].system).toContain(
       'Reply in English',
     );
@@ -256,7 +265,7 @@ describe('AssistantService.chat', () => {
   it('answers rate limited users without calling the model', async () => {
     const { service, llm, logModel } = setup([], { limited: true });
     for (const text of ['4 kişiyiz', '😀😀', 'a'.repeat(301)]) {
-      const res = await service.chat(dto(text), 'ip');
+      const res = await service.reply(dto(text), 'ip');
       expect(res.text).toBe(ASSISTANT_TEXTS.tr.fallback);
     }
     expect(llm.createMessage).not.toHaveBeenCalled();
@@ -266,14 +275,14 @@ describe('AssistantService.chat', () => {
 
   it('records spend from token usage', async () => {
     const { service, guardService } = setup([endTurn('Merhaba')]);
-    await service.chat(dto('selam'), 'ip');
+    await service.reply(dto('selam'), 'ip');
     // 1000 girdi x 0.10 + 100 çıktı x 0.50, milyon token başına
     expect(guardService.addSpend).toHaveBeenCalledWith(0.00015);
   });
 
   it('sends the shown games so "the first one" can be resolved', async () => {
     const { service, llm } = setup([endTurn('Catan...')]);
-    await service.chat({ ...dto('ilkini anlat'), shownGameIds: [13] }, 'ip');
+    await service.reply({ ...dto('ilkini anlat'), shownGameIds: [13] }, 'ip');
     const params = llm.createMessage.mock.calls[0][0];
     const last = params.messages[params.messages.length - 1];
     expect(JSON.stringify(last.content)).toContain('1) Catan (13)');
@@ -286,7 +295,7 @@ describe('AssistantService.chat', () => {
     ];
     const inLocation = async (location?: number) =>
       (
-        await setup(showCatan()).service.chat(
+        await setup(showCatan()).service.reply(
           { ...dto('4 kişiyiz'), location },
           'ip',
         )
@@ -300,7 +309,7 @@ describe('AssistantService.chat', () => {
   it('gives each site its own instructions and logs where it was asked', async () => {
     const ask = async (source: AssistantSource) => {
       const { service, llm, logModel } = setup([endTurn('ok')]);
-      await service.chat({ ...dto('selam'), source, location: 2 }, 'ip');
+      await service.reply({ ...dto('selam'), source, location: 2 }, 'ip');
       expect(logModel.create).toHaveBeenCalledWith(
         expect.objectContaining({ source, location: 2 }),
       );
@@ -326,7 +335,7 @@ describe('AssistantService.chat', () => {
       );
 
     const table = setup(replies());
-    await table.service.chat(atTable, 'ip');
+    await table.service.reply(atTable, 'ip');
     expect(toolNames(table.llm)).toContain('get_menu');
     expect(table.menuService.getMenu).toHaveBeenCalledWith(2);
     expect(table.logModel.create).toHaveBeenCalledWith(
@@ -334,14 +343,14 @@ describe('AssistantService.chat', () => {
     );
 
     const site = setup(replies());
-    await site.service.chat({ ...dto('tatlı var mı'), location: 2 }, 'ip');
+    await site.service.reply({ ...dto('tatlı var mı'), location: 2 }, 'ip');
     expect(toolNames(site.llm)).not.toContain('get_menu');
     expect(site.menuService.getMenu).not.toHaveBeenCalled();
   });
 
   it('does not send table customers to a wizard that is not on their screen', async () => {
     const { service } = setup(new Error('boom'));
-    const res = await service.chat(
+    const res = await service.reply(
       { ...dto('selam'), source: AssistantSource.TABLE_QR, location: 2 },
       'ip',
     );
@@ -351,7 +360,107 @@ describe('AssistantService.chat', () => {
 
   it('starts the model conversation with the first user message', async () => {
     const { service, llm } = setup([endTurn('ok')]);
-    await service.chat(dto('selam'), 'ip');
+    await service.reply(dto('selam'), 'ip');
     expect(llm.createMessage.mock.calls[0][0].messages[0].role).toBe('user');
+  });
+});
+
+describe('AssistantService.chat', () => {
+  const chatDto = (message: string) => ({
+    clientId: 'client-123',
+    conversationId: 'conversation-1',
+    source: AssistantSource.OYUN_VAR_MI,
+    message,
+  });
+  const setup = (replies: Anthropic.Message[] | Error) => {
+    const llm = {
+      createMessage: jest.fn().mockImplementation(async () => {
+        if (replies instanceof Error) throw replies;
+        return replies.shift();
+      }),
+    };
+    const guardService = {
+      isAvailable: jest.fn().mockResolvedValue(true),
+      isRateLimited: jest.fn().mockResolvedValue(false),
+      isMeaningless: jest.fn(() => false),
+      addSpend: jest.fn().mockResolvedValue(undefined),
+    };
+    const saved = new Map<string, unknown>();
+    const redisService = {
+      get: jest.fn(async (key: string) => saved.get(key)),
+      set: jest.fn(async (key: string, value: unknown) => {
+        saved.set(key, value);
+      }),
+    };
+    const logModel = { create: jest.fn().mockResolvedValue({}) };
+    const service = new AssistantService(
+      logModel as never,
+      llm as never,
+      { getCatalog: jest.fn().mockResolvedValue([catan]) } as never,
+      guardService as never,
+      { getMenu: jest.fn() } as never,
+      redisService as never,
+    );
+    return { service, llm, saved, logModel };
+  };
+  const sentMessages = (llm: { createMessage: jest.Mock }, call: number) =>
+    llm.createMessage.mock.calls[call][0].messages.map(
+      (m: Anthropic.MessageParam) => [
+        m.role,
+        typeof m.content === 'string'
+          ? m.content
+          : (m.content as Anthropic.TextBlockParam[]).at(-1)?.text,
+      ],
+    );
+
+  it('keeps the history on the server, so the browser cannot write the assistant lines', async () => {
+    const { service, llm } = setup([
+      endTurn('Merhaba!'),
+      endTurn('Catan iyi.'),
+    ]);
+    await service.chat(chatDto('selam'), 'ip');
+    await service.chat(chatDto('ne oynayalım'), 'ip');
+    expect(sentMessages(llm, 1)).toEqual([
+      ['user', 'selam'],
+      ['assistant', 'Merhaba!'],
+      ['user', 'ne oynayalım'],
+    ]);
+  });
+
+  it('remembers the cards shown last for "the first one" questions', async () => {
+    const { service, saved } = setup([
+      toolUse('show_games', {
+        games: [{ id: 13, reason: 'Klasik' }],
+        message: 'Catan deneyin.',
+      }),
+    ]);
+    await service.chat(chatDto('4 kişiyiz'), 'ip');
+    expect(saved.get('assistant-conversation:conversation-1')).toEqual(
+      expect.objectContaining({ shownGameIds: [13] }),
+    );
+  });
+
+  it('writes the conversation id to the log, so a chat can be read in one piece', async () => {
+    const { service, logModel } = setup([endTurn('Merhaba!')]);
+    await service.chat(chatDto('selam'), 'ip');
+    expect(logModel.create).toHaveBeenCalledWith(
+      expect.objectContaining({ conversationId: 'conversation-1' }),
+    );
+  });
+
+  it('does not save the message when the assistant could not answer', async () => {
+    const { service, saved } = setup(new Error('boom'));
+    await service.chat(chatDto('selam'), 'ip');
+    expect(saved.size).toBe(0);
+  });
+
+  it('keeps separate chats apart', async () => {
+    const { service, llm } = setup([endTurn('a'), endTurn('b')]);
+    await service.chat(chatDto('selam'), 'ip');
+    await service.chat(
+      { ...chatDto('merhaba'), conversationId: 'conversation-2' },
+      'ip',
+    );
+    expect(sentMessages(llm, 1)).toEqual([['user', 'merhaba']]);
   });
 });

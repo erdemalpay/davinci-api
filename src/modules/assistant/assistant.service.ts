@@ -22,10 +22,17 @@ import {
   MODEL_PRICES_USD_PER_MTOK,
   SELF_NOTE_MARKERS,
 } from './assistant.constants';
-import { ChatDto, ChatResponse } from './assistant.dto';
+import {
+  ChatDto,
+  ChatInput,
+  ChatResponse,
+  Conversation,
+} from './assistant.dto';
 import { CafeMenuService } from './cafe-menu.service';
 import { CatalogGame, findNamedGames } from './game-catalog';
 import { GameCatalogService } from './game-catalog.service';
+import { RedisKeys } from '../redis/redis.dto';
+import { RedisService } from '../redis/redis.service';
 
 const SYSTEM_PROMPT = `You are MeepLeo, the assistant of Da Vinci Board Game, a board game café in Ankara.
 
@@ -84,9 +91,55 @@ export class AssistantService {
     private readonly catalogService: GameCatalogService,
     private readonly guardService: AssistantGuardService,
     private readonly cafeMenuService: CafeMenuService,
+    private readonly redisService: RedisService,
   ) {}
 
+  // Geçmiş sunucuda tutulur: tarayıcı yalnızca son mesajı gönderir.
   async chat(dto: ChatDto, ip: string): Promise<ChatResponse> {
+    // Alanlar tek tek alınır: istekte geçmiş gönderilse bile modele gitmez.
+    const { clientId, conversationId, source, language, location, message } =
+      dto;
+    const key = `${RedisKeys.AssistantConversation}:${conversationId}`;
+    const saved: Conversation = (await this.redisService.get(key)) ?? {
+      messages: [],
+      shownGameIds: [],
+    };
+    const messages = [
+      ...saved.messages,
+      { role: 'user' as const, text: message },
+    ].slice(-ASSISTANT_LIMITS.maxMessages);
+    const response = await this.reply(
+      {
+        clientId,
+        conversationId,
+        source,
+        language,
+        location,
+        messages,
+        shownGameIds: saved.shownGameIds,
+      },
+      ip,
+    );
+    // Asistan kapalıyken ya da hata olunca mesaj kaydedilmez; müşteri yeniden sorabilir.
+    if (response.unavailable) return response;
+    const next: Conversation = {
+      messages: [
+        ...messages,
+        { role: 'assistant' as const, text: response.text },
+      ].slice(-ASSISTANT_LIMITS.maxMessages),
+      shownGameIds: response.games.length
+        ? response.games.map((g) => g.id)
+        : saved.shownGameIds,
+    };
+    await this.redisService
+      .set(key, next, ASSISTANT_LIMITS.conversationSeconds)
+      .catch((error) =>
+        this.logger.warn(`Failed to save conversation: ${error?.message}`),
+      );
+    return response;
+  }
+
+  async reply(dto: ChatInput, ip: string): Promise<ChatResponse> {
     const last = dto.messages[dto.messages.length - 1];
     const userText = last?.text ?? '';
     if (!(await this.guardService.isAvailable())) return this.fallback(dto);
@@ -118,6 +171,7 @@ export class AssistantService {
     await this.logModel
       .create({
         clientId: dto.clientId,
+        conversationId: dto.conversationId,
         source: dto.source,
         location: dto.location,
         model: ASSISTANT_MODEL,
@@ -144,7 +198,7 @@ export class AssistantService {
   }
 
   // Modele sorulmadan cevaplanan mesajlar.
-  private fixedReply(dto: ChatDto, userText: string): ChatResponse | null {
+  private fixedReply(dto: ChatInput, userText: string): ChatResponse | null {
     if (this.guardService.isMeaningless(userText)) {
       return this.plain(this.texts(dto).offTopic);
     }
@@ -155,7 +209,7 @@ export class AssistantService {
   }
 
   private async askModel(
-    dto: ChatDto,
+    dto: ChatInput,
     state: ToolState,
     toolCalls: ToolCall[],
     tokens: TokenCount,
@@ -177,7 +231,7 @@ export class AssistantService {
 
   // null: model reddetti (refusal), müşteriye yedek cevap gösterilir.
   private async runLoop(
-    dto: ChatDto,
+    dto: ChatInput,
     catalog: CatalogGame[],
     state: ToolState,
     toolCalls: ToolCall[],
@@ -255,7 +309,7 @@ export class AssistantService {
   // Model sohbeti kullanıcı mesajıyla başlamalı: baştaki karşılama mesajı atılır.
   // Ekranda gösterilen ve mesajda adı geçen oyunlar son mesaja ayrı bir metin bloğu olarak eklenir.
   private toModelMessages(
-    dto: ChatDto,
+    dto: ChatInput,
     catalog: CatalogGame[],
   ): Anthropic.MessageParam[] {
     const firstUser = dto.messages.findIndex((m) => m.role === 'user');
@@ -330,7 +384,7 @@ export class AssistantService {
     return (tokens.input * price.input + tokens.output * price.output) / 1e6;
   }
 
-  private texts(dto: ChatDto) {
+  private texts(dto: ChatInput) {
     return ASSISTANT_TEXTS[dto.language ?? 'tr'];
   }
 
@@ -338,7 +392,7 @@ export class AssistantService {
     return { text, games: [], unavailable: false };
   }
 
-  private fallback(dto: ChatDto): ChatResponse {
+  private fallback(dto: ChatInput): ChatResponse {
     return {
       text:
         dto.source === AssistantSource.TABLE_QR

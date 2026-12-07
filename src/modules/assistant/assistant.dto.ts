@@ -1,8 +1,4 @@
-import { Type } from 'class-transformer';
 import {
-  ArrayMaxSize,
-  ArrayMinSize,
-  IsArray,
   IsEnum,
   IsIn,
   IsInt,
@@ -10,7 +6,6 @@ import {
   IsString,
   Matches,
   MaxLength,
-  ValidateNested,
 } from 'class-validator';
 import { GameCard } from './assistant-tools';
 import {
@@ -20,14 +15,8 @@ import {
   ASSISTANT_LIMITS,
 } from './assistant.constants';
 
-export class ChatMessageDto {
-  @IsIn(['user', 'assistant'])
+export interface ChatMessage {
   role: 'user' | 'assistant';
-
-  // Asistan cevapları da geri gönderildiği için sınır cevap uzunluğuna göre;
-  // kullanıcı mesajının 300 karakter sınırı servis içinde ayrıca kontrol edilir.
-  @IsString()
-  @MaxLength(ASSISTANT_LIMITS.maxReplyChars)
   text: string;
 }
 
@@ -36,6 +25,12 @@ export class ChatDto {
   @IsString()
   @Matches(/^[A-Za-z0-9-]{8,64}$/)
   clientId: string;
+
+  // Sohbet açılınca tarayıcıda üretilir; geçmiş sunucuda bu kimlikle tutulur.
+  // Tarayıcı geçmişi göndermez, bu yüzden asistanın ağzından sahte mesaj eklenemez.
+  @IsString()
+  @Matches(/^[A-Za-z0-9-]{8,64}$/)
+  conversationId: string;
 
   @IsEnum(AssistantSource)
   source: AssistantSource;
@@ -50,18 +45,23 @@ export class ChatDto {
   @IsInt()
   location?: number;
 
-  @IsArray()
-  @ArrayMinSize(1)
-  @ArrayMaxSize(ASSISTANT_LIMITS.maxMessages)
-  @ValidateNested({ each: true })
-  @Type(() => ChatMessageDto)
-  messages: ChatMessageDto[];
+  // Sınır 300'den geniş: uzun mesaja servis "kısaltın" diye cevap verir.
+  @IsString()
+  @MaxLength(ASSISTANT_LIMITS.maxReplyChars)
+  message: string;
+}
 
-  @IsOptional()
-  @IsArray()
-  @ArrayMaxSize(ASSISTANT_LIMITS.maxShownGames)
-  @IsInt({ each: true })
+// Servisin modele sorduğu sohbet: geçmiş ve ekrandaki kartlar sunucudan gelir.
+export interface ChatInput extends Omit<ChatDto, 'conversationId' | 'message'> {
+  // Yalnızca loga yazılır; eval gibi sunucu dışı çağrılarda yoktur.
+  conversationId?: string;
+  messages: ChatMessage[];
   shownGameIds?: number[];
+}
+
+export interface Conversation {
+  messages: ChatMessage[];
+  shownGameIds: number[];
 }
 
 export interface ChatResponse {

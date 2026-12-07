@@ -37,6 +37,7 @@ export enum RedisKeys {
   IdefixOrderSyncCursor = 'idefix-order-sync-cursor',
   AmazonOrderSyncCursor = 'amazon-order-sync-cursor',
   AssistantCatalog = 'assistant-catalog',
+  AssistantConversation = 'assistant-conversation',
   AssistantRate = 'assistant-rate',
   AssistantSpend = 'assistant-spend',
 }

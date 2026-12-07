@@ -87,6 +87,7 @@ async function main() {
     { getCatalog: async () => catalog } as GameCatalogService,
     guard,
     cafeMenuService,
+    null, // eval geçmişi kendisi tutar ve reply() çağırır; Redis kullanılmaz
   );
 
   const cases: EvalCase[] = JSON.parse(
@@ -103,7 +104,7 @@ async function main() {
     let unavailable = false;
     for (const turn of c.turns) {
       messages.push({ role: 'user', text: turn });
-      const res = await service.chat(
+      const res = await service.reply(
         {
           clientId: `eval-${c.id}`,
           source: c.location

@@ -15,6 +15,10 @@ export class AssistantLog extends Document {
   @Prop({ required: true, type: String, index: true })
   clientId: string;
 
+  // Aynı sohbetin mesajlarını bir arada okumak için.
+  @Prop({ required: false, type: String, index: true })
+  conversationId?: string;
+
   @Prop({ required: true, enum: AssistantSource })
   source: AssistantSource;
 

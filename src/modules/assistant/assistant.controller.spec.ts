@@ -13,8 +13,9 @@ jest.mock('./assistant.service', () => ({
 describe('AssistantController.chat', () => {
   const dto: ChatDto = {
     clientId: 'client-123',
+    conversationId: 'conversation-1',
     source: AssistantSource.OYUN_VAR_MI,
-    messages: [{ role: 'user', text: 'selam' }],
+    message: 'selam',
   };
   const ipFor = (headers: Request['headers']) => {
     const chat = jest.fn();

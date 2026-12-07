@@ -22,7 +22,6 @@ export const MODEL_PRICES_USD_PER_MTOK: Record<
 export const ASSISTANT_LIMITS = {
   maxMessageChars: 300,
   maxMessages: 10,
-  maxShownGames: 20,
   // Araç kullanılan tur sayısı; bir turda birden çok araç çağrılabilir.
   maxToolRounds: 4,
   maxShowGames: 5,
@@ -34,6 +33,8 @@ export const ASSISTANT_LIMITS = {
   llmTimeoutMs: 10_000,
   llmMaxTokens: 2048,
   catalogFreshSeconds: 600,
+  // Sohbet geçmişi sunucuda bu kadar tutulur; masada oturma süresini karşılar.
+  conversationSeconds: 3 * 60 * 60,
   catalogCacheSeconds: 24 * 60 * 60,
   popularityWindowDays: 365,
 };
