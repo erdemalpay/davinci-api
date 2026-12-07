@@ -1253,6 +1253,32 @@ describe('ButtonCallAssignmentService upstairs duty and middleman', () => {
       ).toBeUndefined();
     });
 
+    it('gives an upstairs order ready call to the free upstairs duty right away', async () => {
+      const s = setUp(14, ['kemal', 'kadir']);
+      const call = {
+        ...explanation(waited(10), '44'),
+        type: 'ORDERREADYCALL',
+        gmCallReason: undefined,
+        upstairs: true,
+      };
+      expect(await s.pickLastResort(call, {}, '20:00:00')).toBe('kemal');
+    });
+
+    it('never gives a downstairs order ready call or a busy upstairs duty one', async () => {
+      const s = setUp(14, ['kadir']);
+      const call = {
+        ...explanation(waited(125), '44'),
+        type: 'ORDERREADYCALL',
+        gmCallReason: undefined,
+        upstairs: true,
+      };
+      expect(await s.pickLastResort(call, {}, '20:00:00')).toBeUndefined();
+      const both = setUp(14, ['kemal', 'kadir']);
+      expect(
+        await both.pickLastResort({ ...call, upstairs: false }, {}, '20:00:00'),
+      ).toBeUndefined();
+    });
+
     it('gives a downstairs service call to the middleman only after 2 minutes', async () => {
       const s = setUp(14, ['kadir']);
       const call = {

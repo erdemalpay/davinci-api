@@ -89,6 +89,15 @@ export class ButtonCall extends Document {
 
   @Prop({ type: [AssignmentHistoryEntrySchema], default: [] })
   assignmentHistory: AssignmentHistoryEntry[];
+
+  // The bar's order ready call: the ready orders it was raised for, and
+  // whether they go upstairs. A call without orders (nothing was marked
+  // ready yet) is answered once nothing ready is left.
+  @Prop({ type: [Number], default: undefined })
+  orders: number[];
+
+  @Prop({ required: false, type: Boolean })
+  upstairs: boolean;
 }
 
 export const ButtonCallSchema = SchemaFactory.createForClass(ButtonCall);
