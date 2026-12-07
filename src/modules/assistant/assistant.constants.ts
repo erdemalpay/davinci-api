@@ -11,6 +11,10 @@ export const ASSISTANT_MODEL = 'claude-haiku-5-5';
 
 // Liste fiyatları, milyon token başına USD (2026-11). Bütçe hesabında cache okumaları
 // da tam girdi fiyatından sayılır: tahmin bilerek yukarı yuvarlanır.
+// Önbellekten okunan girdi tokenı onda bir fiyatına, önbelleğe yazılan 1,25 katına sayılır.
+export const CACHE_READ_PRICE_FACTOR = 0.1;
+export const CACHE_WRITE_PRICE_FACTOR = 1.25;
+
 export const MODEL_PRICES_USD_PER_MTOK: Record<
   string,
   { input: number; output: number }

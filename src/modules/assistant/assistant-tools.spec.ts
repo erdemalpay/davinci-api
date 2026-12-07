@@ -1,7 +1,8 @@
 import { executeTool, ToolState } from './assistant-tools';
-import { CatalogGame } from './game-catalog';
+import { CatalogGame, toSearchNames } from './game-catalog';
 
 const game = (o: Partial<CatalogGame>): CatalogGame => ({
+  searchNames: toSearchNames(o.name ?? 'G'),
   id: 1,
   name: 'G',
   playersMin: 2,

@@ -19,6 +19,8 @@ import {
   ASSISTANT_TEXTS,
   ASSISTANT_LIMITS,
   ASSISTANT_MODEL,
+  CACHE_READ_PRICE_FACTOR,
+  CACHE_WRITE_PRICE_FACTOR,
   MODEL_PRICES_USD_PER_MTOK,
   SELF_NOTE_MARKERS,
 } from './assistant.constants';
@@ -78,7 +80,12 @@ const LANGUAGE_PROMPTS: Record<AssistantLanguage, string> = {
 };
 
 type ToolCall = { name: string; input: unknown };
-type TokenCount = { input: number; output: number };
+type TokenCount = {
+  input: number;
+  cacheWrite: number;
+  cacheRead: number;
+  output: number;
+};
 
 @Injectable()
 export class AssistantService {
@@ -159,7 +166,12 @@ export class AssistantService {
     const startedAt = Date.now();
     const state: ToolState = { cards: [], relaxed: [] };
     const toolCalls: ToolCall[] = [];
-    const tokens: TokenCount = { input: 0, output: 0 };
+    const tokens: TokenCount = {
+      input: 0,
+      cacheWrite: 0,
+      cacheRead: 0,
+      output: 0,
+    };
     let response: ChatResponse;
     let errorMessage: string | undefined;
 
@@ -192,7 +204,7 @@ export class AssistantService {
           !response.unavailable &&
           response.games.length === 0 &&
           !toolCalls.some((call) => call.name === MENU_TOOL.name),
-        inputTokens: tokens.input,
+        inputTokens: tokens.input + tokens.cacheWrite + tokens.cacheRead,
         outputTokens: tokens.output,
         costUsd,
         durationMs: Date.now() - startedAt,
@@ -265,10 +277,9 @@ export class AssistantService {
         tool_choice: { type: isLastRound ? 'none' : 'auto' },
         messages,
       });
-      tokens.input +=
-        res.usage.input_tokens +
-        (res.usage.cache_creation_input_tokens ?? 0) +
-        (res.usage.cache_read_input_tokens ?? 0);
+      tokens.input += res.usage.input_tokens;
+      tokens.cacheWrite += res.usage.cache_creation_input_tokens ?? 0;
+      tokens.cacheRead += res.usage.cache_read_input_tokens ?? 0;
       tokens.output += res.usage.output_tokens;
 
       if (res.stop_reason === 'refusal') return null;
@@ -388,7 +399,11 @@ export class AssistantService {
 
   private cost(tokens: TokenCount): number {
     const price = MODEL_PRICES_USD_PER_MTOK[ASSISTANT_MODEL];
-    return (tokens.input * price.input + tokens.output * price.output) / 1e6;
+    const input =
+      tokens.input +
+      tokens.cacheWrite * CACHE_WRITE_PRICE_FACTOR +
+      tokens.cacheRead * CACHE_READ_PRICE_FACTOR;
+    return (input * price.input + tokens.output * price.output) / 1e6;
   }
 
   private texts(dto: ChatInput) {

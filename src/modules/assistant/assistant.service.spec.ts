@@ -5,7 +5,7 @@ import {
   ASSISTANT_TEXTS,
 } from './assistant.constants';
 import { AssistantService } from './assistant.service';
-import { CatalogGame } from './game-catalog';
+import { CatalogGame, toSearchNames } from './game-catalog';
 
 jest.mock('./game-catalog.service', () => ({
   GameCatalogService: class GameCatalogService {},
@@ -33,6 +33,7 @@ const catan: CatalogGame = {
   locations: [2],
   davinciGame: false,
   onlineStoreUrl: null,
+  searchNames: toSearchNames('Catan'),
 };
 
 const usage = { input_tokens: 1000, output_tokens: 100 };
@@ -356,6 +357,25 @@ describe('AssistantService.reply', () => {
     );
     expect(res.unavailable).toBe(true);
     expect(res.text).toBe(ASSISTANT_TEXTS.tr.fallbackAtTable);
+  });
+
+  it('prices cached input tokens at the cache rate', async () => {
+    const cached = {
+      ...endTurn('ok'),
+      usage: {
+        input_tokens: 1000,
+        cache_read_input_tokens: 10000,
+        cache_creation_input_tokens: 0,
+        output_tokens: 100,
+      },
+    } as unknown as Anthropic.Message;
+    const { service, logModel, guardService } = setup([cached]);
+    await service.reply(dto('selam'), 'ip');
+    // (1000 + 10000 x 0,1) x 0,1 $ + 100 x 0,5 $, milyon token başına
+    expect(guardService.addSpend).toHaveBeenCalledWith(0.00025);
+    expect(logModel.create).toHaveBeenCalledWith(
+      expect.objectContaining({ inputTokens: 11000, costUsd: 0.00025 }),
+    );
   });
 
   it('starts the model conversation with the first user message', async () => {

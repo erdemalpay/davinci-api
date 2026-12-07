@@ -51,6 +51,8 @@ export interface CatalogGame {
   locations: number[];
   davinciGame: boolean;
   onlineStoreUrl: string | null;
+  // Aramada kullanılan sade adlar, katalog kurulurken bir kez hazırlanır.
+  searchNames: string[];
 }
 
 export interface SearchQuery {
@@ -68,6 +70,24 @@ export type RelaxedField = 'maxMinutes' | 'difficulty' | 'styles';
 
 const hasAny = (values: number[] = [], wanted: number[] = []) =>
   wanted.some((w) => values.includes(w));
+
+// "Yamalı Yorgan", "yamali yorgan" ve "YAMALI-YORGAN" aynı sayılır.
+const toWords = (text: string) =>
+  text
+    .toLocaleLowerCase('tr-TR')
+    .replaceAll('ı', 'i')
+    .normalize('NFD')
+    .replace(/\p{M}/gu, '')
+    .replace(/[^\p{L}\p{N}]+/gu, ' ')
+    .trim();
+const compact = (words: string) => words.replaceAll(' ', '');
+const normalizeName = (name: string) => compact(toWords(name));
+
+// Oyunun adı ve iki noktadan önceki kısmı: "Dune: Imperium" için "dune imperium" ve "dune".
+// İlki her zaman tam addır.
+export const toSearchNames = (name: string): string[] => [
+  ...new Set([name, name.split(':')[0]].map(toWords)),
+];
 
 export const toCatalogGame = (
   game: WebsiteGame,
@@ -103,19 +123,9 @@ export const toCatalogGame = (
     locations: game.locations,
     davinciGame: Boolean(game.davinciGame),
     onlineStoreUrl: game.onlineStoreUrl ?? null,
+    searchNames: toSearchNames(game.name),
   };
 };
-
-// "Yamalı Yorgan", "yamali yorgan" ve "YAMALI-YORGAN" aynı sayılır.
-const toWords = (text: string) =>
-  text
-    .toLocaleLowerCase('tr-TR')
-    .replaceAll('ı', 'i')
-    .normalize('NFD')
-    .replace(/\p{M}/gu, '')
-    .replace(/[^\p{L}\p{N}]+/gu, ' ')
-    .trim();
-const normalizeName = (name: string) => toWords(name).replaceAll(' ', '');
 
 // Levenshtein: bir adı diğerine çevirmek için gereken harf değişikliği sayısı.
 const editDistance = (a: string, b: string): number => {
@@ -146,9 +156,7 @@ const findMisspelled = (
     .map((game) => ({
       game,
       distance: Math.min(
-        ...[game.name, game.name.split(':')[0]].map((n) =>
-          editDistance(wanted, normalizeName(n)),
-        ),
+        ...game.searchNames.map((n) => editDistance(wanted, compact(n))),
       ),
     }))
     .filter(({ distance }) => distance <= allowed)
@@ -162,29 +170,41 @@ const findMisspelled = (
 
 // Müşterinin mesajında adı geçen oyunlar. "Dune" yazınca "Dune: Imperium" da bulunur;
 // uzun adlara ek gelebilir ("uzakları"), kısa adlar ("Set") tam kelime olmalı.
+const LETTERS = /^\p{L}*$/u;
+const mentions = (message: string, name: string): boolean => {
+  if (name.length < 3) return false;
+  const maxSuffix = name.length < 5 ? 0 : 4;
+  const start = ` ${name}`;
+  for (let at = message.indexOf(start); at !== -1; ) {
+    const suffixStart = at + start.length;
+    const suffix = message.slice(
+      suffixStart,
+      message.indexOf(' ', suffixStart),
+    );
+    if (suffix.length <= maxSuffix && LETTERS.test(suffix)) return true;
+    at = message.indexOf(start, at + 1);
+  }
+  return false;
+};
+
 export function findNamedGames(
   catalog: CatalogGame[],
   text: string,
 ): CatalogGame[] {
   const message = ` ${toWords(text)} `;
   return catalog
-    .filter((game) =>
-      [game.name, game.name.split(':')[0]].map(toWords).some((name) => {
-        if (name.length < 3) return false;
-        const suffix = name.length < 5 ? '' : String.raw`\p{L}{0,4}`;
-        return new RegExp(` ${name}${suffix} `, 'u').test(message);
-      }),
-    )
+    .filter((game) => game.searchNames.some((name) => mentions(message, name)))
     .sort((a, b) => b.popularity - a.popularity)
     .slice(0, 5);
 }
 
-const matches = (game: CatalogGame, q: SearchQuery) => {
+// wantedName: aranan adın sade hâli, her oyun için yeniden hesaplanmasın diye dışarıda hazırlanır.
+const matches = (game: CatalogGame, q: SearchQuery, wantedName = '') => {
   if (q.excludeIds?.includes(game.id)) return false;
   if (q.davinciGames && !game.davinciGame) return false;
   // Adı sorulan oyun, diğer şartlara uymasa da bulunur: uyup uymadığını model söyler.
   if (q.name) {
-    return normalizeName(game.name).includes(normalizeName(q.name));
+    return compact(game.searchNames[0]).includes(wantedName);
   }
   if (
     q.players &&
@@ -205,18 +225,23 @@ const matches = (game: CatalogGame, q: SearchQuery) => {
   return true;
 };
 
-const score = (game: CatalogGame, q: SearchQuery) =>
+const score = (game: CatalogGame, q: SearchQuery, wantedName: string) =>
   Math.log1p(game.popularity) +
   (q.players && game.best.includes(q.players) ? 2 : 0) +
   (game.davinciGame ? 1 : 0) +
   // "Pandemic" aranınca önce oyunun kendisi gelir, sonra diğer sürümleri.
-  (q.name && normalizeName(game.name) === normalizeName(q.name) ? 100 : 0);
+  (q.name && compact(game.searchNames[0]) === wantedName ? 100 : 0);
 
-const rank = (games: CatalogGame[], q: SearchQuery, limit: number) =>
-  games
-    .filter((g) => matches(g, q))
-    .sort((a, b) => score(b, q) - score(a, q))
-    .slice(0, limit);
+// Puan her oyun için bir kez hesaplanır, sıralama hazır puanları karşılaştırır.
+const rank = (games: CatalogGame[], q: SearchQuery, limit: number) => {
+  const wantedName = q.name ? normalizeName(q.name) : '';
+  return games
+    .filter((g) => matches(g, q, wantedName))
+    .map((game) => ({ game, points: score(game, q, wantedName) }))
+    .sort((a, b) => b.points - a.points)
+    .slice(0, limit)
+    .map(({ game }) => game);
+};
 
 // Sonuç yoksa kısıtlar sırayla gevşetilir: süre x1.5, zorluk, stil.
 export const searchGames = (
@@ -270,9 +295,12 @@ export const similarGames = (
     return union ? shared / union : 0;
   };
   return catalog
-    .filter((g) => g.id !== id && matches(g, query) && similarity(g) > 0)
+    .filter((g) => g.id !== id && matches(g, query))
+    .map((game) => ({ game, points: similarity(game) }))
+    .filter(({ points }) => points > 0)
     .sort(
-      (a, b) => similarity(b) - similarity(a) || b.popularity - a.popularity,
+      (a, b) => b.points - a.points || b.game.popularity - a.game.popularity,
     )
-    .slice(0, limit);
+    .slice(0, limit)
+    .map(({ game }) => game);
 };
