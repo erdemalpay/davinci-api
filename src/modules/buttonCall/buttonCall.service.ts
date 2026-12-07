@@ -28,6 +28,7 @@ import { Table } from '../table/table.schema';
 import { Game } from '../game/game.schema';
 import { User } from '../user/user.schema';
 import { AppWebSocketGateway } from '../websocket/websocket.gateway';
+import { isUpstairsTableName } from './buttonCall.assignment';
 import { ButtonCallAssignmentService } from './buttonCall.assignment.service';
 import { CloseButtonCallDto } from './dto/close-buttonCall.dto';
 import {
@@ -41,6 +42,7 @@ import {
 import { ButtonCall } from './schemas/buttonCall.schema';
 import { UnmetExplanationRequestService } from './unmetExplanationRequest.service';
 import { cafeHour, cafeStartOfToday, cafeToday } from 'src/utils/cafeTime';
+import { withKeyedLock } from 'src/utils/keyedLock';
 
 const ONE_DAY_SECONDS = 24 * 3600;
 
@@ -53,6 +55,10 @@ export function callSeconds(startHour: string, finishHour: string) {
 
 // Kitchen ids are made from their names (usernamify).
 const BAR_KITCHEN_ID = 'bar';
+
+// One person takes ready orders to at most this many tables at once; other
+// tables go to someone else with a call of their own.
+export const ORDER_READY_CALL_MAX_TABLES = 4;
 
 @Injectable()
 export class ButtonCallService {
@@ -72,6 +78,7 @@ export class ButtonCallService {
     @InjectModel(Game.name) private readonly gameModel: Model<Game>,
     @InjectModel(Order.name) private readonly orderModel: Model<Order>,
     @InjectModel(Kitchen.name) private readonly kitchenModel: Model<Kitchen>,
+    @InjectModel(Table.name) private readonly tableModel: Model<Table>,
   ) {}
 
   private readonly buttonCallNeoIP: string = process.env.BUTTON_CALL_NEO_IP;
@@ -83,6 +90,15 @@ export class ButtonCallService {
     process.env.BUTTON_CALL_BAHCELI_PORT;
 
   async create(createButtonCallDto: CreateButtonCallDto, user?: User) {
+    if (createButtonCallDto.type === ButtonCallTypeEnum.ORDERREADYCALL) {
+      const raised = await withKeyedLock(
+        `order-ready-call:${createButtonCallDto.location}`,
+        () => this.raiseOrderReadyCalls(createButtonCallDto, user),
+      );
+      if (raised) {
+        return raised;
+      }
+    }
     const existingButtonCall = await this.buttonCallModel.findOne({
       tableName: createButtonCallDto.tableName,
       type: createButtonCallDto?.type ?? ButtonCallTypeEnum.TABLECALL,
@@ -101,43 +117,7 @@ export class ButtonCallService {
     }
 
     try {
-      const createdButtonCall = await this.buttonCallModel.create({
-        ...createButtonCallDto,
-        date: cafeToday(),
-        type: createButtonCallDto?.type ?? ButtonCallTypeEnum.TABLECALL,
-        // The server's clock: a device's clock can run ahead or behind.
-        startHour: cafeHour(),
-        ...(user && { createdBy: user._id }),
-      });
-      this.websocketGateway.emitButtonCallChanged(
-        createdButtonCall,
-        ButtonCallActionEnum.CREATE,
-      );
-      if (
-        ASSIGNED_CALL_TYPES.includes(
-          createdButtonCall.type as ButtonCallTypeEnum,
-        )
-      ) {
-        if (
-          createdButtonCall.game &&
-          (createdButtonCall.gmCallReason === GmCallReasonEnum.EXPLANATION ||
-            createdButtonCall.gmCallReason === GmCallReasonEnum.QUESTION)
-        ) {
-          await this.unmetExplanationRequestService
-            .linkWaitingCall(createdButtonCall)
-            .catch((error) =>
-              this.logger.error('Error linking unmet request:', error),
-            );
-        }
-        const assigned = await this.buttonCallAssignmentService
-          .assign(createdButtonCall._id)
-          .catch((error) => {
-            this.logger.error('Error assigning button call:', error);
-            return null;
-          });
-        return assigned ?? createdButtonCall;
-      }
-      return createdButtonCall;
+      return await this.createNewCall(createButtonCallDto, user);
     } catch (error) {
       throw new HttpException(
         'Failed to Create Button Call',
@@ -146,17 +126,216 @@ export class ButtonCallService {
     }
   }
 
+  private async createNewCall(
+    createButtonCallDto: CreateButtonCallDto,
+    user?: User,
+    extra: Partial<Pick<ButtonCall, 'orders' | 'upstairs'>> = {},
+  ) {
+    const createdButtonCall = await this.buttonCallModel.create({
+      ...createButtonCallDto,
+      ...extra,
+      date: cafeToday(),
+      type: createButtonCallDto?.type ?? ButtonCallTypeEnum.TABLECALL,
+      // The server's clock: a device's clock can run ahead or behind.
+      startHour: cafeHour(),
+      ...(user && { createdBy: user._id }),
+    });
+    this.websocketGateway.emitButtonCallChanged(
+      createdButtonCall,
+      ButtonCallActionEnum.CREATE,
+    );
+    if (
+      ASSIGNED_CALL_TYPES.includes(createdButtonCall.type as ButtonCallTypeEnum)
+    ) {
+      if (
+        createdButtonCall.game &&
+        (createdButtonCall.gmCallReason === GmCallReasonEnum.EXPLANATION ||
+          createdButtonCall.gmCallReason === GmCallReasonEnum.QUESTION)
+      ) {
+        await this.unmetExplanationRequestService
+          .linkWaitingCall(createdButtonCall)
+          .catch((error) =>
+            this.logger.error('Error linking unmet request:', error),
+          );
+      }
+      const assigned = await this.buttonCallAssignmentService
+        .assign(createdButtonCall._id)
+        .catch((error) => {
+          this.logger.error('Error assigning button call:', error);
+          return null;
+        });
+      return assigned ?? createdButtonCall;
+    }
+    return createdButtonCall;
+  }
+
+  // The bar has orders ready: they go out in calls of their own floor, each
+  // call (one person) taking orders to at most ORDER_READY_CALL_MAX_TABLES
+  // tables still waiting. Orders an open call already has stay with it; a
+  // new order joins the call already going to its table, else an open call
+  // of its floor with room, else a new call goes to someone else.
+  // Nothing marked ready: null, and the call is raised the old way.
+  private async raiseOrderReadyCalls(
+    dto: CreateButtonCallDto,
+    user?: User,
+  ): Promise<ButtonCall | null> {
+    const location = dto.location;
+    const [readyOrders, openCalls] = await Promise.all([
+      this.findReadyBarOrders(location),
+      this.buttonCallModel
+        .find({
+          location,
+          type: ButtonCallTypeEnum.ORDERREADYCALL,
+          finishHour: { $exists: false },
+          date: cafeToday(),
+        })
+        .sort({ _id: 1 }),
+    ]);
+    if (readyOrders.length === 0) {
+      return null;
+    }
+    const tableOf = new Map(readyOrders.map((o) => [o._id, Number(o.table)]));
+    const covered = new Set(openCalls.flatMap((c) => c.orders ?? []));
+    const newOrders = readyOrders.filter((o) => !covered.has(o._id));
+
+    if (newOrders.length === 0) {
+      // Nothing new: the bar calls again for what is still waiting.
+      for (const call of openCalls) {
+        await this.recall(call);
+      }
+      return openCalls[0] ?? null;
+    }
+
+    const tables = await this.tableModel
+      .find({ _id: { $in: [...new Set(newOrders.map((o) => o.table))] } })
+      .select('name type')
+      .lean();
+    const tableById = new Map(tables.map((t) => [Number(t._id), t]));
+    const goesUpstairs = (tableId: number) => {
+      const table = tableById.get(tableId);
+      return (
+        !!table &&
+        (table.type === TableTypes.ACTIVITY || isUpstairsTableName(table.name))
+      );
+    };
+
+    // Open calls and the ones to raise, with the tables they still go to.
+    type Group = {
+      call?: ButtonCall;
+      upstairs: boolean;
+      orders: number[];
+      added: number[];
+      tables: Set<number>;
+    };
+    const groups: Group[] = openCalls.map((call) => ({
+      call,
+      upstairs: !!call.upstairs,
+      orders: call.orders ?? [],
+      added: [],
+      tables: new Set(
+        (call.orders ?? [])
+          .filter((id) => tableOf.has(id))
+          .map((id) => tableOf.get(id)!),
+      ),
+    }));
+    for (const order of newOrders) {
+      const table = Number(order.table);
+      const upstairs = goesUpstairs(table);
+      const group =
+        groups.find((g) => g.tables.has(table)) ??
+        groups.find(
+          (g) =>
+            g.upstairs === upstairs &&
+            g.tables.size < ORDER_READY_CALL_MAX_TABLES,
+        ) ??
+        (() => {
+          const fresh: Group = {
+            upstairs,
+            orders: [],
+            added: [],
+            tables: new Set(),
+          };
+          groups.push(fresh);
+          return fresh;
+        })();
+      group.added.push(order._id);
+      group.tables.add(table);
+    }
+
+    const changed: ButtonCall[] = [];
+    for (const group of groups) {
+      if (group.added.length === 0) continue;
+      if (group.call) {
+        group.call.orders = [...group.orders, ...group.added];
+        await this.recall(group.call);
+        changed.push(group.call);
+      } else {
+        changed.push(
+          await this.createNewCall(dto, user, {
+            orders: group.added,
+            upstairs: group.upstairs,
+          }),
+        );
+      }
+    }
+    return changed[0] ?? null;
+  }
+
+  private async recall(call: ButtonCall) {
+    call.callCount += 1;
+    await call.save();
+    this.websocketGateway.emitButtonCallChanged(
+      call,
+      ButtonCallActionEnum.RECALL,
+    );
+  }
+
+  // Bar orders of today at the location ready to be taken to the tables.
+  private async findReadyBarOrders(location: number) {
+    const barKitchens = await this.kitchenModel
+      .find({ $or: [{ _id: BAR_KITCHEN_ID }, { name: /^\s*bar\s*$/i }] })
+      .select('_id')
+      .lean();
+    if (barKitchens.length === 0) {
+      this.logger.warn('No bar kitchen found; checking every kitchen');
+    }
+    return this.orderModel
+      .find({
+        location,
+        status: OrderStatus.READYTOSERVE,
+        createdAt: { $gte: cafeStartOfToday() },
+        ...(barKitchens.length > 0 && {
+          kitchen: { $in: barKitchens.map((k) => k._id) },
+        }),
+      })
+      .select('_id table')
+      .sort({ _id: 1 })
+      .lean();
+  }
+
   async close(
     user: User | null,
     closeButtonCallDto: CloseButtonCallDto,
     notifyCafe = false,
   ) {
-    const closedButtonCall = await this.buttonCallModel.findOne({
+    const filter = {
+      ...(closeButtonCallDto.id && { _id: closeButtonCallDto.id }),
       tableName: closeButtonCallDto.tableName,
       location: closeButtonCallDto.location,
       finishHour: { $exists: false },
       ...(closeButtonCallDto.type && { type: closeButtonCallDto.type }),
-    });
+    };
+    // Several order ready calls can be open: the one who got the orders
+    // closes their own.
+    const closedButtonCall =
+      (closeButtonCallDto.type === ButtonCallTypeEnum.ORDERREADYCALL &&
+      !closeButtonCallDto.id &&
+      user
+        ? await this.buttonCallModel.findOne({
+            ...filter,
+            assignedTo: user._id,
+          })
+        : null) ?? (await this.buttonCallModel.findOne(filter));
     if (!closedButtonCall) {
       throw new HttpException('Not Found', HttpStatus.NOT_FOUND);
     }
@@ -204,38 +383,32 @@ export class ButtonCallService {
     return closedCalls;
   }
 
-  // An order was delivered: the bar's "order ready" call is answered once
-  // nothing the bar prepared today is left to take to the tables.
+  // An order was delivered: an order ready call is answered once none of
+  // its orders is left to take to the tables. A call raised before anything was marked ready waits
+  // until nothing the bar prepared today is left.
   async closeOrderReadyCallIfDelivered(location: number, user: User) {
-    const openCall = await this.buttonCallModel.findOne({
+    const openCalls = await this.buttonCallModel.find({
       location,
       type: ButtonCallTypeEnum.ORDERREADYCALL,
       finishHour: { $exists: false },
     });
-    if (!openCall) {
-      return null;
+    if (openCalls.length === 0) {
+      return [];
     }
-    const barKitchens = await this.kitchenModel
-      .find({ $or: [{ _id: BAR_KITCHEN_ID }, { name: /^\s*bar\s*$/i }] })
-      .select('_id')
-      .lean();
-    if (barKitchens.length === 0) {
-      this.logger.warn('No bar kitchen found; checking every kitchen');
+    const readyOrders = await this.findReadyBarOrders(location);
+    const readyIds = new Set(readyOrders.map((o) => o._id));
+    const closed: ButtonCall[] = [];
+    for (const call of openCalls) {
+      if (!call.orders?.length) {
+        if (readyOrders.length > 0) continue;
+      } else {
+        if (call.orders.some((id) => readyIds.has(id))) continue;
+      }
+      await this.finishButtonCall(call, user, cafeHour());
+      this.freeAssignee(call);
+      closed.push(call);
     }
-    const readyOrderLeft = await this.orderModel.exists({
-      location,
-      status: OrderStatus.READYTOSERVE,
-      createdAt: { $gte: cafeStartOfToday() },
-      ...(barKitchens.length > 0 && {
-        kitchen: { $in: barKitchens.map((k) => k._id) },
-      }),
-    });
-    if (readyOrderLeft) {
-      return null;
-    }
-    await this.finishButtonCall(openCall, user, cafeHour());
-    this.freeAssignee(openCall);
-    return openCall;
+    return closed;
   }
 
   private async finishButtonCall(

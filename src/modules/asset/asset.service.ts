@@ -261,10 +261,12 @@ export class AssetService {
     return this.getScreenImages();
   }
 
+  // width: resmin indirileceği en fazla genişlik (etkinlik takvimi arka planı 1080 ister)
   uploadPopupImage = async (
     buffer: Buffer,
     fileName: string,
     foldername: string,
+    width = 800,
   ) => {
     const options = {
       public_id: fileName,
@@ -274,7 +276,7 @@ export class AssetService {
       folder: foldername,
       transformation: {
         crop: 'limit',
-        width: 800,
+        width,
       },
     };
 
@@ -331,8 +333,12 @@ export class AssetService {
   ) => {
     const uploadResults = await Promise.all(
       files.map(async (file) => {
+        // multer dosya adını latin1 okuyor; Türkçe karakterler bozulmasın diye UTF-8'e çeviriyoruz
+        const fileName = Buffer.from(file.originalname, 'latin1').toString(
+          'utf8',
+        );
         const options = {
-          public_id: `${file.originalname}`,
+          public_id: `${fileName}`,
           use_filename: true,
           unique_filename: false,
           overwrite: true,
@@ -361,7 +367,7 @@ export class AssetService {
           });
 
           await this.uploadLogModel.create({
-            fileName: file.originalname,
+            fileName,
             status: 'success',
             message: '',
             uploadedBy: user?.name ?? '',
@@ -371,7 +377,7 @@ export class AssetService {
           return url;
         } catch (error) {
           await this.uploadLogModel.create({
-            fileName: file.originalname,
+            fileName,
             status: 'error',
             message: error instanceof Error ? error.message : String(error),
             uploadedBy: user?.name ?? '',

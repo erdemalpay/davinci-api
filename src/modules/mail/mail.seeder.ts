@@ -8,8 +8,39 @@ import {
   customerMessageTemplate,
   getRequiredMailTemplateParameters,
   orderUpdateTemplate,
+  groupEventUpdateTemplate,
+  staffAlertTemplate,
   tournamentRegistrationTemplate,
 } from './templates/mail-templates';
+
+// Also upserted by GroupEventMailService on start, so it exists without running the seed script
+export const groupEventUpdateTemplateSeed = {
+  _id: 6,
+  name: 'group-event-update-tr',
+  mailType: MailType.GROUP_EVENT_UPDATE,
+  subject: '{{headline}} - Da Vinci Board Game',
+  htmlContent: groupEventUpdateTemplate,
+  textContent:
+    'Merhaba {{contactName}}, {{message}} Grup: {{organization}}, {{eventDate}} {{eventTime}}, {{participantCount}} kişi.',
+  requiredVariables: getRequiredMailTemplateParameters(
+    MailType.GROUP_EVENT_UPDATE,
+  ),
+  locale: 'tr',
+  isActive: true,
+};
+
+// Also upserted by StorefrontOrdersService on start
+export const staffAlertTemplateSeed = {
+  _id: 7,
+  name: 'staff-alert-tr',
+  mailType: MailType.STAFF_ALERT,
+  subject: '{{headline}}',
+  htmlContent: staffAlertTemplate,
+  textContent: '{{headline}}\n\n{{message}}\n\n{{ctaUrl}}',
+  requiredVariables: getRequiredMailTemplateParameters(MailType.STAFF_ALERT),
+  locale: 'tr',
+  isActive: true,
+};
 
 @Injectable()
 export class MailSeeder {
@@ -93,6 +124,8 @@ export class MailSeeder {
         locale: 'tr',
         isActive: true,
       },
+      groupEventUpdateTemplateSeed,
+      staffAlertTemplateSeed,
     ];
 
     for (const template of templates) {

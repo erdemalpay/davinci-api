@@ -21,6 +21,7 @@ import { IntegrationRequestLogModule } from './modules/integration-request-log/i
 import { ConsumerModule } from './modules/consumer/consumer.module';
 import { CustomerPopupModule } from './modules/customer-popup/customer-popup.module';
 import { EventCalendarModule } from './modules/event-calendar/event-calendar.module';
+import { GroupEventModule } from './modules/group-event/group-event.module';
 import { EventQrModule } from './modules/event-qr/event-qr.module';
 import { AssistantModule } from './modules/assistant/assistant.module';
 import { EducationModule } from './modules/education/education.module';
@@ -54,6 +55,8 @@ import { OrderModule } from './modules/order/order.module';
 import { PanelControlModule } from './modules/panelControl/panelControl.module';
 import { PointModule } from './modules/point/point.module';
 import { FavoriteModule } from './modules/favorites/favorite.module';
+import { StorefrontAccountModule } from './modules/storefront-account/storefront-account.module';
+import { CollectionPinModule } from './modules/collection-pin/collection-pin.module';
 import { LoyaltyModule } from './modules/loyalty/loyalty.module';
 import { PriceCompareLogModule } from './modules/price-compare-log/price-compare-log.module';
 import { PriceCompareModule } from './modules/price-compare/price-compare.module';
@@ -121,6 +124,7 @@ const modules = [
   EventQrModule,
   AssistantModule,
   EventCalendarModule,
+  GroupEventModule,
   MonthlyActivityModule,
   EventSurveyModule,
   TournamentModule,
@@ -131,6 +135,8 @@ const modules = [
   PointModule,
   LoyaltyModule,
   FavoriteModule,
+  StorefrontAccountModule,
+  CollectionPinModule,
   PriceCompareModule,
   PriceCompareLogModule,
   OrderModule,

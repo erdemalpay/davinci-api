@@ -25,6 +25,10 @@ export class UpstairsDuty extends Document {
 
   @Prop()
   finishHour?: string;
+
+  // Taken over by the game master themselves (not given by the system).
+  @Prop({ type: Boolean })
+  takenOver?: boolean;
 }
 
 export const UpstairsDutySchema = SchemaFactory.createForClass(UpstairsDuty);

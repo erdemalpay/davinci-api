@@ -1,5 +1,6 @@
 import {
   AssignmentCandidate,
+  findGameSpecialists,
   findOutsideOperationStaff,
   findScheduledStaff,
   findServiceStaff,
@@ -377,5 +378,69 @@ describe('upstairsDutyCanTake', () => {
     expect(upstairsDutyCanTake([question], recommendation)).toBe(false);
     expect(upstairsDutyCanTake([explanation], order)).toBe(false);
     expect(upstairsDutyCanTake([recommendation], question)).toBe(false);
+  });
+});
+
+describe('findGameSpecialists', () => {
+  const counts = (entries: Record<string, number>) =>
+    new Map(Object.entries(entries));
+
+  it('finds who knows at least 30% more games than the average of the others', () => {
+    expect(
+      findGameSpecialists(
+        counts({ kagan: 249, can: 110, sarp: 64, melisa: 60 }),
+      ),
+    ).toEqual(new Set(['kagan']));
+    // Without Kağan, Can is the specialist.
+    expect(
+      findGameSpecialists(counts({ can: 110, sarp: 64, melisa: 60 })),
+    ).toEqual(new Set(['can']));
+  });
+
+  it('finds nobody when the counts are close or someone is alone', () => {
+    expect(findGameSpecialists(counts({ a: 100, b: 80 }))).toEqual(new Set());
+    expect(findGameSpecialists(counts({ a: 100 }))).toEqual(new Set());
+    expect(findGameSpecialists(counts({ a: 0, b: 0 }))).toEqual(new Set());
+  });
+});
+
+describe('pickAssignee with a game specialist', () => {
+  const specialist = candidate('kagan', {
+    isGameSpecialist: true,
+    knownGames: new Set([1, 2]),
+    lastActivity: hourToSeconds('10:00:00'),
+  });
+  const other = candidate('can', {
+    knownGames: new Set([1]),
+    lastActivity: hourToSeconds('12:00:00'),
+  });
+
+  it('gives a game others know to them first', () => {
+    expect(
+      pickAssignee([specialist, other], {
+        reason: GmCallReasonEnum.EXPLANATION,
+        game: 1,
+      }),
+    ).toBe('can');
+  });
+
+  it('gives a game only the specialist knows to the specialist', () => {
+    expect(
+      pickAssignee([specialist, other], {
+        reason: GmCallReasonEnum.EXPLANATION,
+        game: 2,
+      }),
+    ).toBe('kagan');
+  });
+
+  it('gives a recommendation to the specialist last', () => {
+    expect(
+      pickAssignee([specialist, other], {
+        reason: GmCallReasonEnum.RECOMMENDATION,
+      }),
+    ).toBe('can');
+    expect(
+      pickAssignee([specialist], { reason: GmCallReasonEnum.RECOMMENDATION }),
+    ).toBe('kagan');
   });
 });

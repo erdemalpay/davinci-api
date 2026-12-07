@@ -31,7 +31,7 @@ import { Order } from '../order/order.schema';
 import { Shift } from '../shift/shift.schema';
 import { TableTypes } from '../table/table.dto';
 import { Table } from '../table/table.schema';
-import { RoleEnum } from '../user/user.dto';
+import { OPT_IN_GAME_CALL_ROLES, RoleEnum } from '../user/user.dto';
 import { UpstairsDuty } from '../upstairsDuty/upstairsDuty.schema';
 import { User } from '../user/user.schema';
 import { VisitStatus } from '../visit/visit.dto';
@@ -43,9 +43,11 @@ import {
   best,
   cafeDaySeconds,
   DUTY_HELPS_DOWNSTAIRS_UP_TO,
+  findGameSpecialists,
   findOutsideOperationStaff,
   findScheduledStaff,
   findServiceStaff,
+  sparingSpecialists,
   findMiddlemanHoursStaff,
   findShiftEnds,
   hourToSeconds,
@@ -81,6 +83,7 @@ import {
 } from './dto/create-buttonCall.dto';
 import { ButtonCall } from './schemas/buttonCall.schema';
 import { cafeHour, cafeStartOfToday, cafeToday } from 'src/utils/cafeTime';
+import { breakStartLockKey, withKeyedLock } from 'src/utils/keyedLock';
 
 // Who can get which call, in tiers (lower tiers are asked first).
 //
@@ -135,12 +138,35 @@ const SERVICE_CALL_ROLES = [
 ];
 
 // Game masters and game managers; managers only on a day they opted in.
+// Compared with everyone explaining games in the cafe today, busy or not,
+// so the specialist doesn't change with who is free right now.
+function gameSpecialistsAmong(
+  users: { _id: unknown; userGames?: { game: unknown }[] }[],
+  serviceStaff: Set<string>,
+  outsideOperation: Set<string>,
+) {
+  return findGameSpecialists(
+    new Map(
+      users
+        .filter(
+          (user) =>
+            !serviceStaff.has(String(user._id)) &&
+            !outsideOperation.has(String(user._id)),
+        )
+        .map((user) => [
+          String(user._id),
+          new Set((user.userGames ?? []).map((ug) => Number(ug.game))).size,
+        ]),
+    ),
+  );
+}
+
 function gameMasterCallRoleFilter(date: string) {
   return {
     $or: [
       { role: { $in: [RoleEnum.GAMEMASTER, RoleEnum.GAMEMANAGER] } },
       {
-        role: RoleEnum.MANAGER,
+        role: { $in: OPT_IN_GAME_CALL_ROLES },
         'settings.includeInGameAssignmentsDate': date,
       },
     ],
@@ -161,7 +187,7 @@ const UPSTAIRS_DUTY_TIER = -1;
 const HAND_BACK_AFTER_SECONDS = 60;
 
 function gmCallTier(role: number, isLastResort: boolean) {
-  if (role === RoleEnum.MANAGER || isLastResort) return 2;
+  if (OPT_IN_GAME_CALL_ROLES.includes(role) || isLastResort) return 2;
   if (role === RoleEnum.GAMEMANAGER) return 1;
   return 0;
 }
@@ -1071,14 +1097,24 @@ export class ButtonCallAssignmentService {
       this.handleStaffAvailabilityChanged();
       return;
     }
+    // The game specialist keeps a duty they took themselves; one the
+    // system gave them (nobody else was free) goes to someone else as soon
+    // as anyone is free.
+    const dutyIsSpecialist =
+      !!duty &&
+      (await this.findGameSpecialistIds(location, date)).has(String(duty.user));
+    if (dutyIsSpecialist && duty.takenOver) return;
     const rotate =
       !!duty &&
-      cafeDaySeconds(nowHour()) - cafeDaySeconds(duty.startHour) >=
-        UPSTAIRS_DUTY_ROTATE_SECONDS;
+      (dutyIsSpecialist ||
+        cafeDaySeconds(nowHour()) - cafeDaySeconds(duty.startHour) >=
+          UPSTAIRS_DUTY_ROTATE_SECONDS);
     if (change !== 'start' && !rotate) return;
     // The free game master who has waited longest; on a rotation someone
     // else than the one on duty, who stays on duty while nobody is free.
-    // Not anyone exempt from the upstairs duty.
+    // Not anyone exempt from the upstairs duty. Not the game specialist
+    // either while someone else is free (they can still take it
+    // themselves): only when starting the duty and nobody else is free.
     const exempt = new Set(
       (
         await this.userModel
@@ -1095,7 +1131,8 @@ export class ButtonCallAssignmentService {
         !exempt.has(c.userId) &&
         (!duty || c.userId !== String(duty.user)),
     );
-    if (free.length === 0) return;
+    const pick = sparingSpecialists(free);
+    if (pick.length === 0 || (duty && pick[0].isGameSpecialist)) return;
     if (duty) {
       const ended = await this.upstairsDutyModel.updateOne(
         { _id: duty._id, finishHour: { $exists: false } },
@@ -1104,7 +1141,7 @@ export class ButtonCallAssignmentService {
       if (ended.modifiedCount === 0) return;
     }
     await this.upstairsDutyModel.create({
-      user: best(free).userId,
+      user: best(pick).userId,
       location,
       date,
       startHour: cafeHour(false),
@@ -1191,6 +1228,27 @@ export class ButtonCallAssignmentService {
     }
   }
 
+  // The day's game specialists among the game masters in the cafe now.
+  private async findGameSpecialistIds(location: number, date: string) {
+    const [checkInByUser, { slots }] = await Promise.all([
+      this.findCheckInByUser(location, date),
+      this.findShiftSlots(location, date),
+    ]);
+    const users = await this.userModel
+      .find({
+        _id: { $in: [...checkInByUser.keys()] },
+        active: true,
+        ...gameMasterCallRoleFilter(date),
+      })
+      .select('_id userGames')
+      .lean();
+    return gameSpecialistsAmong(
+      users,
+      new Set(findServiceStaff(slots)),
+      new Set(findOutsideOperationStaff(slots)),
+    );
+  }
+
   // Someone takes the upstairs duty over from whoever has it now. Only a
   // game master (or the game manager) in the cafe who isn't the middleman.
   async takeUpstairsDuty(user: User, location: number) {
@@ -1237,6 +1295,7 @@ export class ButtonCallAssignmentService {
       location,
       date,
       startHour: hour,
+      takenOver: true,
     });
     this.websocketGateway.emitUpstairsDutyChanged();
     this.handleStaffAvailabilityChanged();
@@ -1322,14 +1381,6 @@ export class ButtonCallAssignmentService {
       return;
     }
     const date = today();
-    const alreadyBusy = await this.breakModel.exists({
-      user: user._id,
-      date,
-      finishHour: { $exists: false },
-    });
-    if (alreadyBusy) {
-      return;
-    }
     const breakRecord = {
       user: user._id,
       location: call.location,
@@ -1338,7 +1389,26 @@ export class ButtonCallAssignmentService {
       type,
       ...(type === BreakTypeEnum.OTHER && { note: dto.note?.trim() }),
     };
-    await this.breakModel.create(breakRecord);
+    // Same lock as BreakService.create, so a busy state from a decline and
+    // one from the busy button can't both be opened.
+    const created = await withKeyedLock(
+      breakStartLockKey(user._id),
+      async () => {
+        const alreadyBusy = await this.breakModel.exists({
+          user: user._id,
+          date,
+          finishHour: { $exists: false },
+        });
+        if (alreadyBusy) {
+          return false;
+        }
+        await this.breakModel.create(breakRecord);
+        return true;
+      },
+    );
+    if (!created) {
+      return;
+    }
     this.websocketGateway.emitBreakChanged();
     // Activity log and the concurrent break warning, as for any break.
     const event: BusyStateStartedEvent = {
@@ -1796,6 +1866,9 @@ export class ButtonCallAssignmentService {
       findOutsideOperationStaff(shiftPlan.slots),
     );
     const shiftEnds = findShiftEnds(shiftPlan.slots, shiftPlan.locationShifts);
+    const gameSpecialists = isServiceCall
+      ? new Set<string>()
+      : gameSpecialistsAmong(users, serviceStaff, outsideOperation);
     const excluded = new Set([
       ...busyNow.busy,
       // The middleman gets calls only through a stand-in or as the last
@@ -1882,6 +1955,7 @@ export class ButtonCallAssignmentService {
             // GM marked service staff for the day, or someone in the service
             // role (only candidates for service calls).
             isServiceStaff: isServiceStaff || role === RoleEnum.SERVICE,
+            isGameSpecialist: gameSpecialists.has(userId),
             tier:
               dutyTakesIt && userId === dutyId
                 ? UPSTAIRS_DUTY_TIER
