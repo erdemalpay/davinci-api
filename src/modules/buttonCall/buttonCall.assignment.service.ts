@@ -385,12 +385,15 @@ export class ButtonCallAssignmentService {
 
   // Nobody else could take the call. A downstairs call goes to the upstairs
   // duty if they are free: right away while upstairs is quiet, otherwise
-  // once it has waited 2 minutes. Then the middleman, once the call has
+  // once it has waited 2 minutes. So does the bar's call for ready orders
+  // going upstairs, right away. Then the middleman, once the call has
   // waited 2 minutes (a service call only downstairs). The usual rules
   // still hold (e.g. knowing the game to explain).
   private async pickLastResort(
     call: CallInfo &
-      Pick<ButtonCall, 'type' | 'declinedBy'> & { createdAt?: Date },
+      Pick<ButtonCall, 'type' | 'declinedBy' | 'upstairs'> & {
+        createdAt?: Date;
+      },
     request: AssignmentRequest,
     hour: string,
   ): Promise<string | undefined> {
@@ -400,6 +403,8 @@ export class ButtonCallAssignmentService {
       !(await this.isUpstairs(call.location, call.date, call.tableName));
     const waitedLong =
       waitedSeconds(call.createdAt) >= LAST_RESORT_AFTER_WAITING_SECONDS;
+    const upstairsOrderReady =
+      call.type === ButtonCallTypeEnum.ORDERREADYCALL && !!call.upstairs;
     const middlemanTakesIt = waitedLong && (!isServiceCall || downstairs);
     const open = {
       location: call.location,
@@ -407,7 +412,7 @@ export class ButtonCallAssignmentService {
       finishHour: { $exists: false },
     };
     const [duty, middlemen] = await Promise.all([
-      downstairs
+      downstairs || upstairsOrderReady
         ? this.upstairsDutyModel.findOne(open).select('user').lean()
         : null,
       middlemanTakesIt
@@ -421,7 +426,8 @@ export class ButtonCallAssignmentService {
     const lastResorts: string[] = [];
     if (
       duty &&
-      (waitedLong ||
+      (upstairsOrderReady ||
+        waitedLong ||
         (await this.countUpstairsTables(call.location, call.date)) <=
           DUTY_HELPS_DOWNSTAIRS_UP_TO)
     ) {
@@ -1843,8 +1849,9 @@ export class ButtonCallAssignmentService {
     // Someone already handling a call gets no other call until it's closed.
     const openCalls = calls.filter((c) => !c.finishHour);
     const handlingCall = openCalls.map((c) => c.assignedTo);
-    // The upstairs duty takes only upstairs calls (not the bar's call for
-    // ready orders), first and possibly several at once.
+    // The upstairs duty takes only upstairs calls, first and possibly
+    // several at once. The bar's call for ready orders going upstairs goes
+    // to them only when free and nobody else is (see pickLastResort).
     const dutyId = duty ? String(duty.user) : undefined;
     const isUpstairsCall =
       !!tableName &&
