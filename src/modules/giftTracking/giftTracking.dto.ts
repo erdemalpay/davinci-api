@@ -28,7 +28,7 @@ const toInstagramUrl = (value: unknown) => {
   const username = trimmed
     .replace(/^(?:https?:\/\/)?(?:www\.)?instagram\.com\//i, '')
     .replace(/^@/, '')
-    .replace(/[/?#].*$/, '');
+    .split(/[/?#]/)[0];
   return /^[\w.]+$/.test(username)
     ? `https://www.instagram.com/${username}`
     : trimmed;
