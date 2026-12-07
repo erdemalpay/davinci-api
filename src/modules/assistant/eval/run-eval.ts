@@ -72,7 +72,7 @@ async function main() {
   };
   const cafeMenuService = new CafeMenuService(
     {
-      syncCampaignItemsForToday: async () => undefined,
+      syncCampaignItemsForToday: () => Promise.resolve(),
       findAllUndeletedItems: () => read('/menu/items'),
       findActiveCategories: () => read('/menu/categories'),
     } as unknown as MenuService,

@@ -121,22 +121,29 @@ export class AssistantService {
       ip,
     );
     // Asistan kapalıyken ya da hata olunca mesaj kaydedilmez; müşteri yeniden sorabilir.
-    if (response.unavailable) return response;
-    const next: Conversation = {
-      messages: [
-        ...messages,
-        { role: 'assistant' as const, text: response.text },
-      ].slice(-ASSISTANT_LIMITS.maxMessages),
-      shownGameIds: response.games.length
-        ? response.games.map((g) => g.id)
-        : saved.shownGameIds,
-    };
+    if (!response.unavailable) {
+      await this.saveConversation(key, {
+        messages: [
+          ...messages,
+          { role: 'assistant' as const, text: response.text },
+        ].slice(-ASSISTANT_LIMITS.maxMessages),
+        shownGameIds: response.games.length
+          ? response.games.map((g) => g.id)
+          : saved.shownGameIds,
+      });
+    }
+    return response;
+  }
+
+  private async saveConversation(
+    key: string,
+    conversation: Conversation,
+  ): Promise<void> {
     await this.redisService
-      .set(key, next, ASSISTANT_LIMITS.conversationSeconds)
+      .set(key, conversation, ASSISTANT_LIMITS.conversationSeconds)
       .catch((error) =>
         this.logger.warn(`Failed to save conversation: ${error?.message}`),
       );
-    return response;
   }
 
   async reply(dto: ChatInput, ip: string): Promise<ChatResponse> {
