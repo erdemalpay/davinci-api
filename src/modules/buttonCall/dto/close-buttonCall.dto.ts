@@ -22,4 +22,10 @@ export class CloseButtonCallDto {
   @IsOptional()
   @IsString()
   readonly type?: string;
+
+  // Closes this very call: the bar's order ready calls share table 44.
+  @ApiProperty({ required: false })
+  @IsOptional()
+  @IsNumber()
+  readonly id?: number;
 }
