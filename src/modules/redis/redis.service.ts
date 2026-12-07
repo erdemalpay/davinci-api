@@ -75,5 +75,4 @@ export class RedisService implements OnModuleInit, OnModuleDestroy {
     }
     return value;
   }
-
 }

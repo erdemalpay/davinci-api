@@ -1,6 +1,7 @@
 import {
   BggData,
   CatalogGame,
+  findNamedGames,
   searchGames,
   similarGames,
   toCatalogGame,
@@ -97,6 +98,13 @@ describe('toCatalogGame', () => {
 });
 
 describe('searchGames', () => {
+  it('finds a misspelled name', () => {
+    const found = (name: string) =>
+      searchGames(catalog(), { name }).games.map((g) => g.name);
+    expect(found('codenems')).toEqual(['Codenames']);
+    expect(found('gloomhaven')).toEqual([]);
+  });
+
   it('filters by players, time and difficulty', () => {
     const { games, relaxed } = searchGames(catalog(), {
       players: 4,
@@ -122,6 +130,21 @@ describe('searchGames', () => {
     expect(games.map((g) => g.id)).toEqual([178900]);
   });
 
+  it('finds a game by name without Turkish letters', () => {
+    const games = toCatalogGame({ ...catan, name: 'Yamalı Yorgan' }, 0);
+    const found = (name: string) =>
+      searchGames([games], { name }).games.length === 1;
+    expect(found('yamali yorgan')).toBe(true);
+    expect(found('YAMALI')).toBe(true);
+    expect(found('Gloomhaven')).toBe(false);
+  });
+
+  it('can list only the games published by Da Vinci', () => {
+    const own = toCatalogGame({ ...catan, _id: 1, davinciGame: true }, 0);
+    const { games } = searchGames([...catalog(), own], { davinciGames: true });
+    expect(games.map((g) => g.id)).toEqual([1]);
+  });
+
   it('excludes the given ids', () => {
     const { games } = searchGames(catalog(), { players: 4, excludeIds: [13] });
     expect(games.map((g) => g.id)).not.toContain(13);
@@ -130,6 +153,16 @@ describe('searchGames', () => {
   it('returns nothing for an impossible player count', () => {
     const { games } = searchGames(catalog(), { players: 15 });
     expect(games).toEqual([]);
+  });
+});
+
+describe('findNamedGames', () => {
+  const names = (text: string) =>
+    findNamedGames(catalog(), text).map((g) => g.name);
+
+  it('finds a game with a Turkish suffix, but not inside another word', () => {
+    expect(names('catanı yeni başlayan oynar mı')).toEqual(['Catan']);
+    expect(names('catanhaven var mı')).toEqual([]);
   });
 });
 

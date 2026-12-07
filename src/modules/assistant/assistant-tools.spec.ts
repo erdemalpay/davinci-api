@@ -14,6 +14,7 @@ const game = (o: Partial<CatalogGame>): CatalogGame => ({
   styles: ['family'],
   codes: [1],
   popularity: 1,
+  locations: [2],
   davinciGame: false,
   onlineStoreUrl: null,
   ...o,
@@ -76,15 +77,6 @@ describe('executeTool', () => {
     const state = newState();
     executeTool('search_games', { players: 3, maxMinutes: 5 }, catalog, state);
     expect(state.relaxed).toContain('maxMinutes');
-  });
-
-  it('get_game returns the store link and an error for unknown ids', () => {
-    expect(
-      JSON.parse(executeTool('get_game', { id: 178900 }, catalog, newState())),
-    ).toMatchObject({ name: 'Codenames', onlineStoreUrl: 'https://s/c' });
-    expect(
-      JSON.parse(executeTool('get_game', { id: 5 }, catalog, newState())),
-    ).toEqual({ error: expect.any(String) });
   });
 
   it('rejects unknown tools', () => {

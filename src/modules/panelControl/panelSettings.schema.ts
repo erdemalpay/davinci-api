@@ -14,10 +14,10 @@ export class PanelSettings extends Document {
   isVisitEntryDisabled: boolean;
 
   @Prop({ required: false, type: Boolean, default: false })
-  isGameAssistantEnabled: boolean;
+  isAssistantEnabled: boolean;
 
   @Prop({ required: false, type: Number, default: 5 })
-  gameAssistantDailyBudgetUsd: number;
+  assistantDailyBudgetUsd: number;
 }
 
 export const PanelSettingsSchema = SchemaFactory.createForClass(PanelSettings);

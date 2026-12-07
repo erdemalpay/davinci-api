@@ -37,11 +37,40 @@ describe('GameCatalogService.getCatalog', () => {
     return { service, redisService, shopifyService };
   };
 
-  it('returns the cached catalog without loading games', async () => {
-    const { service, shopifyService } = setup([{ id: 1 }]);
+  const cachedAt = (ageSeconds: number) => ({
+    builtAt: Date.now() - ageSeconds * 1000,
+    games: [{ id: 1 }],
+  });
+
+  it('returns a fresh cached catalog without loading games', async () => {
+    const { service, shopifyService } = setup(cachedAt(60));
 
     expect(await service.getCatalog()).toEqual([{ id: 1 }]);
     expect(shopifyService.getGamesForWebSite).not.toHaveBeenCalled();
+  });
+
+  it('answers with the old catalog at once and refreshes it in the background', async () => {
+    const { service, redisService, shopifyService } = setup(cachedAt(3600));
+    let finishLoading: (games: unknown[]) => void = () => undefined;
+    shopifyService.getGamesForWebSite.mockReturnValue(
+      new Promise((resolve) => (finishLoading = resolve)),
+    );
+
+    expect(await service.getCatalog()).toEqual([{ id: 1 }]);
+    expect(await service.getCatalog()).toEqual([{ id: 1 }]);
+    expect(shopifyService.getGamesForWebSite).toHaveBeenCalledTimes(1);
+
+    finishLoading([websiteGame]);
+    await new Promise(setImmediate);
+    expect(redisService.set.mock.calls[0][1].games[0].id).toBe(13);
+  });
+
+  it('keeps answering when the background refresh fails', async () => {
+    const { service, shopifyService } = setup(cachedAt(3600));
+    shopifyService.getGamesForWebSite.mockRejectedValue(new Error('shopify'));
+
+    expect(await service.getCatalog()).toEqual([{ id: 1 }]);
+    await new Promise(setImmediate);
   });
 
   it('builds the catalog with popularity and caches it', async () => {
@@ -52,9 +81,9 @@ describe('GameCatalogService.getCatalog', () => {
     expect(catalog).toHaveLength(1);
     expect(catalog[0]).toMatchObject({ id: 13, popularity: 1930 });
     expect(redisService.set).toHaveBeenCalledWith(
-      RedisKeys.GameAssistantCatalog,
-      catalog,
-      600,
+      RedisKeys.AssistantCatalog,
+      { builtAt: expect.any(Number), games: catalog },
+      24 * 60 * 60,
     );
   });
 });

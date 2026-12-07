@@ -3,9 +3,9 @@ import {
   ASSISTANT_STYLES,
   Difficulty,
   DIFFICULTY_WEIGHT_RANGES,
-  GAME_ASSISTANT_LIMITS,
+  ASSISTANT_LIMITS,
   STYLE_RULES,
-} from './game-assistant.constants';
+} from './assistant.constants';
 
 // bgggames kaydının kullandığımız alanları.
 export interface BggData {
@@ -48,11 +48,14 @@ export interface CatalogGame {
   styles: AssistantStyle[];
   codes: number[];
   popularity: number;
+  locations: number[];
   davinciGame: boolean;
   onlineStoreUrl: string | null;
 }
 
 export interface SearchQuery {
+  name?: string;
+  davinciGames?: boolean;
   players?: number;
   maxMinutes?: number;
   difficulty?: Difficulty;
@@ -97,13 +100,92 @@ export const toCatalogGame = (
     styles,
     codes: [...(bgg.Categories ?? []), ...(bgg.Mechanics ?? [])],
     popularity,
+    locations: game.locations,
     davinciGame: Boolean(game.davinciGame),
     onlineStoreUrl: game.onlineStoreUrl ?? null,
   };
 };
 
+// "Yamalı Yorgan", "yamali yorgan" ve "YAMALI-YORGAN" aynı sayılır.
+const toWords = (text: string) =>
+  text
+    .toLocaleLowerCase('tr-TR')
+    .replace(/ı/g, 'i')
+    .normalize('NFD')
+    .replace(/\p{M}/gu, '')
+    .replace(/[^\p{L}\p{N}]+/gu, ' ')
+    .trim();
+const normalizeName = (name: string) => toWords(name).replace(/ /g, '');
+
+// Levenshtein: bir adı diğerine çevirmek için gereken harf değişikliği sayısı.
+const editDistance = (a: string, b: string): number => {
+  let row = Array.from({ length: b.length + 1 }, (_, j) => j);
+  for (let i = 1; i <= a.length; i++) {
+    const next = [i];
+    for (let j = 1; j <= b.length; j++) {
+      next[j] = Math.min(
+        row[j] + 1,
+        next[j - 1] + 1,
+        row[j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1),
+      );
+    }
+    row = next;
+  }
+  return row[b.length];
+};
+
+// Yanlış yazılmış ad: "Carcasone" → Carcassonne. Her dört harfte bir hata kabul edilir.
+const findMisspelled = (
+  catalog: CatalogGame[],
+  name: string,
+  limit: number,
+): CatalogGame[] => {
+  const wanted = normalizeName(name);
+  const allowed = Math.round(wanted.length / 4);
+  return catalog
+    .map((game) => ({
+      game,
+      distance: Math.min(
+        ...[game.name, game.name.split(':')[0]].map((n) =>
+          editDistance(wanted, normalizeName(n)),
+        ),
+      ),
+    }))
+    .filter(({ distance }) => distance <= allowed)
+    .sort(
+      (a, b) =>
+        a.distance - b.distance || b.game.popularity - a.game.popularity,
+    )
+    .slice(0, limit)
+    .map(({ game }) => game);
+};
+
+// Müşterinin mesajında adı geçen oyunlar. "Dune" yazınca "Dune: Imperium" da bulunur;
+// uzun adlara ek gelebilir ("uzakları"), kısa adlar ("Set") tam kelime olmalı.
+export function findNamedGames(
+  catalog: CatalogGame[],
+  text: string,
+): CatalogGame[] {
+  const message = ` ${toWords(text)} `;
+  return catalog
+    .filter((game) =>
+      [game.name, game.name.split(':')[0]].map(toWords).some((name) => {
+        if (name.length < 3) return false;
+        const suffix = name.length < 5 ? '' : '\\p{L}{0,4}';
+        return new RegExp(` ${name}${suffix} `, 'u').test(message);
+      }),
+    )
+    .sort((a, b) => b.popularity - a.popularity)
+    .slice(0, 5);
+}
+
 const matches = (game: CatalogGame, q: SearchQuery) => {
   if (q.excludeIds?.includes(game.id)) return false;
+  if (q.davinciGames && !game.davinciGame) return false;
+  // Adı sorulan oyun, diğer şartlara uymasa da bulunur: uyup uymadığını model söyler.
+  if (q.name) {
+    return normalizeName(game.name).includes(normalizeName(q.name));
+  }
   if (
     q.players &&
     (q.players < game.playersMin || q.players > game.playersMax)
@@ -126,7 +208,9 @@ const matches = (game: CatalogGame, q: SearchQuery) => {
 const score = (game: CatalogGame, q: SearchQuery) =>
   Math.log1p(game.popularity) +
   (q.players && game.best.includes(q.players) ? 2 : 0) +
-  (game.davinciGame ? 1 : 0);
+  (game.davinciGame ? 1 : 0) +
+  // "Pandemic" aranınca önce oyunun kendisi gelir, sonra diğer sürümleri.
+  (q.name && normalizeName(game.name) === normalizeName(q.name) ? 100 : 0);
 
 const rank = (games: CatalogGame[], q: SearchQuery, limit: number) =>
   games
@@ -138,11 +222,17 @@ const rank = (games: CatalogGame[], q: SearchQuery, limit: number) =>
 export const searchGames = (
   catalog: CatalogGame[],
   query: SearchQuery,
-  limit = GAME_ASSISTANT_LIMITS.maxSearchResults,
+  limit = ASSISTANT_LIMITS.maxSearchResults,
 ): { games: CatalogGame[]; relaxed: RelaxedField[] } => {
   const relaxed: RelaxedField[] = [];
   let q: SearchQuery = { ...query };
   let games = rank(catalog, q, limit);
+  if (q.name) {
+    return {
+      games: games.length ? games : findMisspelled(catalog, q.name, limit),
+      relaxed,
+    };
+  }
   const steps: [RelaxedField, (s: SearchQuery) => SearchQuery][] = [
     [
       'maxMinutes',
@@ -169,7 +259,7 @@ export const similarGames = (
   catalog: CatalogGame[],
   id: number,
   query: Pick<SearchQuery, 'players' | 'maxMinutes'>,
-  limit = GAME_ASSISTANT_LIMITS.maxSimilarResults,
+  limit = ASSISTANT_LIMITS.maxSimilarResults,
 ): CatalogGame[] => {
   const base = catalog.find((g) => g.id === id);
   if (!base) return [];

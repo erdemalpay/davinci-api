@@ -7,8 +7,8 @@ jest.mock('../panelControl/panelControl.service', () => ({
 describe('AssistantGuardService', () => {
   const setup = (opts: {
     settings?: {
-      isGameAssistantEnabled?: boolean;
-      gameAssistantDailyBudgetUsd?: number;
+      isAssistantEnabled?: boolean;
+      assistantDailyBudgetUsd?: number;
     } | null;
     spentMicroUsd?: number | null;
     counters?: number[];
@@ -46,7 +46,7 @@ describe('AssistantGuardService', () => {
       expect(await setup({ settings: null }).service.isAvailable()).toBe(false);
       expect(
         await setup({
-          settings: { isGameAssistantEnabled: false },
+          settings: { isAssistantEnabled: false },
         }).service.isAvailable(),
       ).toBe(false);
     });
@@ -54,8 +54,8 @@ describe('AssistantGuardService', () => {
     it('is closed when today’s spend reached the budget', async () => {
       const { service } = setup({
         settings: {
-          isGameAssistantEnabled: true,
-          gameAssistantDailyBudgetUsd: 5,
+          isAssistantEnabled: true,
+          assistantDailyBudgetUsd: 5,
         },
         spentMicroUsd: 5_000_000,
       });
@@ -64,7 +64,7 @@ describe('AssistantGuardService', () => {
 
     it('uses the default budget when the field is missing', async () => {
       const { service } = setup({
-        settings: { isGameAssistantEnabled: true },
+        settings: { isAssistantEnabled: true },
         spentMicroUsd: 4_999_999,
       });
       expect(await service.isAvailable()).toBe(true);
@@ -91,7 +91,7 @@ describe('AssistantGuardService', () => {
     const { service, redisService } = setup({});
     await service.addSpend(0.0123456);
     const [key, ttl, by] = redisService.increment.mock.calls[0];
-    expect(key).toMatch(/^game-assistant-spend:\d{4}-\d{2}-\d{2}$/);
+    expect(key).toMatch(/^assistant-spend:\d{4}-\d{2}-\d{2}$/);
     expect(ttl).toBe(2 * 24 * 60 * 60);
     expect(by).toBe(12346);
   });

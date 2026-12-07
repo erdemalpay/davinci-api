@@ -1,7 +1,7 @@
 import Anthropic from '@anthropic-ai/sdk';
 import { Injectable } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
-import { GAME_ASSISTANT_LIMITS } from './game-assistant.constants';
+import { ASSISTANT_LIMITS } from './assistant.constants';
 
 export const ASSISTANT_LLM = 'ASSISTANT_LLM';
 
@@ -26,7 +26,7 @@ export class AnthropicAssistantLlm implements AssistantLlm {
       if (!apiKey) throw new Error('ANTHROPIC_API_KEY is not set');
       this.client = new Anthropic({
         apiKey,
-        timeout: GAME_ASSISTANT_LIMITS.llmTimeoutMs,
+        timeout: ASSISTANT_LIMITS.llmTimeoutMs,
         maxRetries: 1,
       });
     }

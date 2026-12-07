@@ -10,8 +10,8 @@ export class CreatePanelSettingsDto {
   _id: number;
   isHoliday: boolean;
   isVisitEntryDisabled: boolean;
-  isGameAssistantEnabled?: boolean;
-  gameAssistantDailyBudgetUsd?: number;
+  isAssistantEnabled?: boolean;
+  assistantDailyBudgetUsd?: number;
 }
 
 export class CreateDisabledConditionDto {

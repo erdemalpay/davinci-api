@@ -1,22 +1,22 @@
 import { forwardRef, Module } from '@nestjs/common';
 import { MongooseModule } from '@nestjs/mongoose';
 import { createAutoIncrementConfig } from 'src/lib/autoIncrement';
+import { CustomerPopupModule } from '../customer-popup/customer-popup.module';
 import { GameModule } from '../game/game.module';
+import { MenuModule } from '../menu/menu.module';
 import { PanelControlModule } from '../panelControl/panelControl.module';
 import { RedisModule } from '../redis/redis.module';
 import { ShopifyModule } from '../shopify/shopify.module';
 import { AssistantGuardService } from './assistant-guard.service';
 import { AnthropicAssistantLlm, ASSISTANT_LLM } from './assistant-llm.client';
-import {
-  GameAssistantLog,
-  GameAssistantLogSchema,
-} from './game-assistant-log.schema';
-import { GameAssistantController } from './game-assistant.controller';
-import { GameAssistantService } from './game-assistant.service';
+import { AssistantLog, AssistantLogSchema } from './assistant-log.schema';
+import { AssistantController } from './assistant.controller';
+import { AssistantService } from './assistant.service';
+import { CafeMenuService } from './cafe-menu.service';
 import { GameCatalogService } from './game-catalog.service';
 
 const mongooseModule = MongooseModule.forFeatureAsync([
-  createAutoIncrementConfig(GameAssistantLog.name, GameAssistantLogSchema),
+  createAutoIncrementConfig(AssistantLog.name, AssistantLogSchema),
 ]);
 
 @Module({
@@ -24,16 +24,19 @@ const mongooseModule = MongooseModule.forFeatureAsync([
     mongooseModule,
     RedisModule,
     GameModule,
+    CustomerPopupModule,
+    forwardRef(() => MenuModule),
     PanelControlModule,
     forwardRef(() => ShopifyModule),
   ],
-  controllers: [GameAssistantController],
+  controllers: [AssistantController],
   providers: [
-    GameAssistantService,
+    AssistantService,
     GameCatalogService,
+    CafeMenuService,
     AssistantGuardService,
     { provide: ASSISTANT_LLM, useClass: AnthropicAssistantLlm },
   ],
-  exports: [GameAssistantService],
+  exports: [AssistantService],
 })
-export class GameAssistantModule {}
+export class AssistantModule {}

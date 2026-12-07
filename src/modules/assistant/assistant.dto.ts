@@ -3,6 +3,7 @@ import {
   ArrayMaxSize,
   ArrayMinSize,
   IsArray,
+  IsEnum,
   IsIn,
   IsInt,
   IsOptional,
@@ -12,7 +13,12 @@ import {
   ValidateNested,
 } from 'class-validator';
 import { GameCard } from './assistant-tools';
-import { GAME_ASSISTANT_LIMITS } from './game-assistant.constants';
+import {
+  AssistantLanguage,
+  AssistantSource,
+  ASSISTANT_LANGUAGES,
+  ASSISTANT_LIMITS,
+} from './assistant.constants';
 
 export class ChatMessageDto {
   @IsIn(['user', 'assistant'])
@@ -21,7 +27,7 @@ export class ChatMessageDto {
   // Asistan cevapları da geri gönderildiği için sınır cevap uzunluğuna göre;
   // kullanıcı mesajının 300 karakter sınırı servis içinde ayrıca kontrol edilir.
   @IsString()
-  @MaxLength(GAME_ASSISTANT_LIMITS.maxReplyChars)
+  @MaxLength(ASSISTANT_LIMITS.maxReplyChars)
   text: string;
 }
 
@@ -31,16 +37,29 @@ export class ChatDto {
   @Matches(/^[A-Za-z0-9-]{8,64}$/)
   clientId: string;
 
+  @IsEnum(AssistantSource)
+  source: AssistantSource;
+
+  // Ekranda seçili dil; verilmezse Türkçe.
+  @IsOptional()
+  @IsIn(ASSISTANT_LANGUAGES)
+  language?: AssistantLanguage;
+
+  // Müşterinin bulunduğu şube; verilirse sadece o şubedeki oyunlar önerilir.
+  @IsOptional()
+  @IsInt()
+  location?: number;
+
   @IsArray()
   @ArrayMinSize(1)
-  @ArrayMaxSize(GAME_ASSISTANT_LIMITS.maxMessages)
+  @ArrayMaxSize(ASSISTANT_LIMITS.maxMessages)
   @ValidateNested({ each: true })
   @Type(() => ChatMessageDto)
   messages: ChatMessageDto[];
 
   @IsOptional()
   @IsArray()
-  @ArrayMaxSize(GAME_ASSISTANT_LIMITS.maxShownGames)
+  @ArrayMaxSize(ASSISTANT_LIMITS.maxShownGames)
   @IsInt({ each: true })
   shownGameIds?: number[];
 }
@@ -48,5 +67,5 @@ export class ChatDto {
 export interface ChatResponse {
   text: string;
   games: GameCard[];
-  fallbackToWizard: boolean;
+  unavailable: boolean;
 }

@@ -1,6 +1,13 @@
-// Oyun asistanının sabitleri. Model değişikliği yalnızca GAME_ASSISTANT_MODEL ile yapılır.
+// Oyun asistanının sabitleri. Model değişikliği yalnızca ASSISTANT_MODEL ile yapılır.
 
-export const GAME_ASSISTANT_MODEL = 'claude-haiku-5-5';
+// Asistanın çalıştığı yerler. Yeni bir site eklemek için buraya ve SOURCE_PROMPTS'a
+// eklenir. Panel buraya eklenmez: bu uç herkese açıktır, panel girişli ayrı uç kullanır.
+export enum AssistantSource {
+  OYUN_VAR_MI = 'oyun-varmi',
+  TABLE_QR = 'table-qr',
+}
+
+export const ASSISTANT_MODEL = 'claude-haiku-5-5';
 
 // Liste fiyatları, milyon token başına USD (2026-11). Bütçe hesabında cache okumaları
 // da tam girdi fiyatından sayılır: tahmin bilerek yukarı yuvarlanır.
@@ -12,11 +19,12 @@ export const MODEL_PRICES_USD_PER_MTOK: Record<
   'claude-sonnet-5-5': { input: 2, output: 10 },
 };
 
-export const GAME_ASSISTANT_LIMITS = {
+export const ASSISTANT_LIMITS = {
   maxMessageChars: 300,
   maxMessages: 10,
   maxShownGames: 20,
-  maxToolCalls: 4,
+  // Araç kullanılan tur sayısı; bir turda birden çok araç çağrılabilir.
+  maxToolRounds: 4,
   maxShowGames: 5,
   maxReplyChars: 600,
   maxSearchResults: 15,
@@ -25,7 +33,8 @@ export const GAME_ASSISTANT_LIMITS = {
   ipMessagesPerHour: 300,
   llmTimeoutMs: 10_000,
   llmMaxTokens: 2048,
-  catalogCacheSeconds: 600,
+  catalogFreshSeconds: 600,
+  catalogCacheSeconds: 24 * 60 * 60,
   popularityWindowDays: 365,
 };
 
@@ -74,11 +83,29 @@ export const STYLE_RULES: Record<
   card: { categories: [1002] },
 };
 
+export const ASSISTANT_LANGUAGES = ['tr', 'en'] as const;
+export type AssistantLanguage = (typeof ASSISTANT_LANGUAGES)[number];
+
 export const ASSISTANT_TEXTS = {
-  offTopic:
-    'Ben oyun önerisi konusunda yardımcı olabiliyorum 🙂 Kaç kişisiniz, ne tür oyun seversiniz?',
-  rateLimited: 'Çok hızlı yazdınız, birazdan tekrar deneyebilir misiniz?',
-  tooLong: 'Mesajınız biraz uzun oldu, kısaca yazabilir misiniz?',
-  fallback:
-    'Şu an size yardımcı olamıyorum. "Ne Oynasak" sihirbazıyla oyun seçebilirsiniz.',
+  tr: {
+    offTopic: 'Tam anlayamadım 🙂 Ne aradığınızı kısaca yazar mısınız?',
+    tooLong: 'Mesajınız biraz uzun oldu, kısaca yazabilir misiniz?',
+    cardsOnly: 'Size uygun olabilecek oyunlar:',
+    fallbackAtTable:
+      'Şu an size yardımcı olamıyorum. Bu ekrandan oyun anlatıcısı ya da servis çağırabilirsiniz.',
+    fallback:
+      'Şu an size yardımcı olamıyorum. "Ne Oynasak" sihirbazıyla oyun seçebilirsiniz.',
+  },
+  en: {
+    offTopic: "I didn't quite get that 🙂 What are you looking for?",
+    tooLong: 'That message is a bit long, could you shorten it?',
+    cardsOnly: 'Games that could suit you:',
+    fallbackAtTable:
+      "I can't help right now. You can call a game master or service from this screen.",
+    fallback:
+      'I can\'t help right now. You can pick a game with the "Ne Oynasak" wizard.',
+  },
 };
+
+// Modelin kendine yazdığı not ("Reply in Turkish, no tool call needed") müşteriye gitmez.
+export const SELF_NOTE_MARKERS = ['Reply in ', 'tool', 'Plain text'];

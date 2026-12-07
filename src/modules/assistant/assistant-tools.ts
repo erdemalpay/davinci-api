@@ -4,8 +4,8 @@ import {
   ASSISTANT_STYLES,
   Difficulty,
   DIFFICULTIES,
-  GAME_ASSISTANT_LIMITS,
-} from './game-assistant.constants';
+  ASSISTANT_LIMITS,
+} from './assistant.constants';
 import {
   CatalogGame,
   RelaxedField,
@@ -37,10 +37,19 @@ export const ASSISTANT_TOOLS: Anthropic.Tool[] = [
   {
     name: 'search_games',
     description:
-      'Search the café library. Use before recommending. All fields optional.',
+      'Search the café library, best matches first. Use before recommending. Fill in only what the customer said.',
     input_schema: {
       type: 'object',
       properties: {
+        name: {
+          type: 'string',
+          description:
+            'Part of the name of one game. Finds it whatever the other fields say',
+        },
+        davinciGames: {
+          type: 'boolean',
+          description: 'Only games published by Da Vinci itself',
+        },
         players: int,
         maxMinutes: int,
         difficulty: { type: 'string', enum: [...DIFFICULTIES] },
@@ -51,16 +60,6 @@ export const ASSISTANT_TOOLS: Anthropic.Tool[] = [
         minAge: { ...int, description: 'Age of the youngest player' },
         excludeIds: { type: 'array', items: int },
       },
-      additionalProperties: false,
-    },
-  },
-  {
-    name: 'get_game',
-    description: 'Details of one library game. Use before describing a game.',
-    input_schema: {
-      type: 'object',
-      properties: { id: int },
-      required: ['id'],
       additionalProperties: false,
     },
   },
@@ -76,8 +75,10 @@ export const ASSISTANT_TOOLS: Anthropic.Tool[] = [
   },
   {
     name: 'show_games',
+    // Liste yerine metin gönderilmesini engeller (yoksa araç ikinci kez çağrılıyor).
+    strict: true,
     description:
-      'Show game cards to the customer. The only way to recommend games. Max 5, ids from tool results only, one-sentence reason each in the customer’s language.',
+      'Send your reply together with game cards. The only way to recommend games. Use it only when the customer is choosing a game; rules questions, orders, food and everything else get a plain text reply. Max 5, ids from tool results only, one-sentence reason each in the customer’s language. This ends your turn: call it alone, after every other lookup.',
     input_schema: {
       type: 'object',
       properties: {
@@ -90,12 +91,25 @@ export const ASSISTANT_TOOLS: Anthropic.Tool[] = [
             additionalProperties: false,
           },
         },
+        message: {
+          type: 'string',
+          description:
+            'Your text above the cards. First answer every question in the last message one by one (how long, how many players, do you have it, price, which of the two), then say which game to start with.',
+        },
       },
-      required: ['games'],
+      required: ['games', 'message'],
       additionalProperties: false,
     },
   },
 ];
+
+// Yalnızca masadaki QR ekranında sunulur; sonucu CafeMenuService'ten gelir.
+export const MENU_TOOL: Anthropic.Tool = {
+  name: 'get_menu',
+  description:
+    "Food, drinks and entry fees with prices in TL, and today's campaigns at this café.",
+  input_schema: { type: 'object', properties: {}, additionalProperties: false },
+};
 
 type Input = Record<string, unknown>;
 
@@ -107,6 +121,8 @@ const intList = (v: unknown): number[] | undefined =>
     : undefined;
 
 const parseSearch = (input: Input): SearchQuery => ({
+  name: typeof input.name === 'string' ? input.name : undefined,
+  davinciGames: input.davinciGames === true,
   players: posInt(input.players),
   maxMinutes: posInt(input.maxMinutes),
   difficulty: DIFFICULTIES.includes(input.difficulty as Difficulty)
@@ -121,11 +137,12 @@ const parseSearch = (input: Input): SearchQuery => ({
   excludeIds: intList(input.excludeIds),
 });
 
-const difficultyLabel = (w: number) =>
-  w <= 2 ? 'easy' : w < 2.8 ? 'medium' : 'hard';
+export const difficultyLabel = (w: number) =>
+  !w ? 'unknown' : w <= 2 ? 'easy' : w < 2.8 ? 'medium' : 'hard';
 
-const range = (min: number, max: number) =>
-  min === max ? `${min}` : `${min}-${max}`;
+// Bazı oyunların süresi ya da oyuncu sayısı girilmemiş (0): müşteriye "0 dk" denmez.
+export const range = (min: number, max: number) =>
+  !max ? '?' : min === max ? `${min}` : `${min}-${max}`;
 
 const summary = (g: CatalogGame) => ({
   id: g.id,
@@ -169,14 +186,6 @@ export const executeTool = (
       state.relaxed.push(...relaxed.filter((r) => !state.relaxed.includes(r)));
       return JSON.stringify({ games: games.map(summary), relaxed });
     }
-    case 'get_game': {
-      const game = byId(input.id);
-      if (!game) return error('Game is not in the café library.');
-      return JSON.stringify({
-        ...summary(game),
-        onlineStoreUrl: game.onlineStoreUrl,
-      });
-    }
     case 'similar_games': {
       const { players, maxMinutes } = parseSearch(input);
       const id = posInt(input.id);
@@ -188,7 +197,7 @@ export const executeTool = (
     case 'show_games': {
       const requested = Array.isArray(input.games) ? input.games : [];
       for (const item of requested) {
-        if (state.cards.length >= GAME_ASSISTANT_LIMITS.maxShowGames) break;
+        if (state.cards.length >= ASSISTANT_LIMITS.maxShowGames) break;
         const entry = item && typeof item === 'object' ? (item as Input) : {};
         const game = byId(entry.id);
         if (!game || state.cards.some((c) => c.id === game.id)) continue;
@@ -203,7 +212,9 @@ export const executeTool = (
       }
       return `Shown to the customer: ${state.cards
         .map((c) => c.name)
-        .join(', ')}`;
+        .join(
+          ', ',
+        )}. Now write to the customer: first answer everything they asked in their last message (how long, how many players, is it suitable, do you have it), then say which game to start with.`;
     }
     default:
       return error(`Unknown tool: ${name}`);

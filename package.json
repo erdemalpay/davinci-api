@@ -26,7 +26,7 @@
     "test:cov": "jest --coverage",
     "test:debug": "node --inspect-brk -r tsconfig-paths/register -r ts-node/register node_modules/.bin/jest --runInBand",
     "test:e2e": "jest --config ./test/jest-e2e.json",
-    "eval:game-assistant": "ts-node -r tsconfig-paths/register src/modules/game-assistant/eval/run-eval.ts"
+    "eval:assistant": "ts-node -r tsconfig-paths/register src/modules/assistant/eval/run-eval.ts"
   },
   "dependencies": {
     "@anthropic-ai/sdk": "^1.11.0",

@@ -5,9 +5,9 @@ import { RedisKeys } from '../redis/redis.dto';
 import { RedisService } from '../redis/redis.service';
 import {
   DEFAULT_DAILY_BUDGET_USD,
-  GAME_ASSISTANT_LIMITS,
+  ASSISTANT_LIMITS,
   MICRO_USD,
-} from './game-assistant.constants';
+} from './assistant.constants';
 
 const HOUR_SECONDS = 60 * 60;
 const SPEND_TTL_SECONDS = 2 * 24 * HOUR_SECONDS;
@@ -28,16 +28,16 @@ export class AssistantGuardService {
 
   async isAvailable(): Promise<boolean> {
     const settings = await this.panelControlService.findPanelSettings();
-    if (!settings?.isGameAssistantEnabled) return false;
+    if (!settings?.isAssistantEnabled) return false;
     const budgetUsd =
-      settings.gameAssistantDailyBudgetUsd ?? DEFAULT_DAILY_BUDGET_USD;
+      settings.assistantDailyBudgetUsd ?? DEFAULT_DAILY_BUDGET_USD;
     const spentMicroUsd = (await this.redisService.get(this.spendKey())) ?? 0;
     return spentMicroUsd < budgetUsd * MICRO_USD;
   }
 
   async isRateLimited(clientId: string, ip: string): Promise<boolean> {
     const hour = moment.tz('Europe/Istanbul').format('YYYY-MM-DD-HH');
-    const base = `${RedisKeys.GameAssistantRate}:${hour}`;
+    const base = `${RedisKeys.AssistantRate}:${hour}`;
     const clientCount = await this.redisService.increment(
       `${base}:client:${clientId}`,
       HOUR_SECONDS,
@@ -47,8 +47,8 @@ export class AssistantGuardService {
       HOUR_SECONDS,
     );
     return (
-      clientCount > GAME_ASSISTANT_LIMITS.clientMessagesPerHour ||
-      ipCount > GAME_ASSISTANT_LIMITS.ipMessagesPerHour
+      clientCount > ASSISTANT_LIMITS.clientMessagesPerHour ||
+      ipCount > ASSISTANT_LIMITS.ipMessagesPerHour
     );
   }
 
@@ -64,6 +64,6 @@ export class AssistantGuardService {
 
   private spendKey(): string {
     const day = moment.tz('Europe/Istanbul').format('YYYY-MM-DD');
-    return `${RedisKeys.GameAssistantSpend}:${day}`;
+    return `${RedisKeys.AssistantSpend}:${day}`;
   }
 }
