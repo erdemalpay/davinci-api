@@ -267,11 +267,18 @@ export class AssistantService {
         max_tokens: ASSISTANT_LIMITS.llmMaxTokens,
         cache_control: { type: 'ephemeral' },
         output_config: { effort: 'low' },
+        // Talimatlar ve araçlar her soruda aynı: yeni sohbetler de önbellekten okusun diye işaretlenir.
         system: [
-          SYSTEM_PROMPT,
-          SOURCE_PROMPTS[dto.source],
-          LANGUAGE_PROMPTS[dto.language ?? 'tr'],
-        ].join('\n\n'),
+          {
+            type: 'text',
+            cache_control: { type: 'ephemeral' },
+            text: [
+              SYSTEM_PROMPT,
+              SOURCE_PROMPTS[dto.source],
+              LANGUAGE_PROMPTS[dto.language ?? 'tr'],
+            ].join('\n\n'),
+          },
+        ],
         tools,
         // Son turda araç yok: model eldeki bilgiyle cevap yazar.
         tool_choice: { type: isLastRound ? 'none' : 'auto' },

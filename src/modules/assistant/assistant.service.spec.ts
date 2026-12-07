@@ -17,6 +17,10 @@ jest.mock('./assistant-guard.service', () => ({
   AssistantGuardService: class AssistantGuardService {},
 }));
 
+// Talimat metni önbellek işaretli tek bir blokta gönderilir.
+const systemText = (params: Anthropic.MessageCreateParamsNonStreaming) =>
+  (params.system as Anthropic.TextBlockParam[])[0].text;
+
 const catan: CatalogGame = {
   id: 13,
   name: 'Catan',
@@ -258,7 +262,7 @@ describe('AssistantService.reply', () => {
     );
     const { service, llm } = setup([endTurn('ok')]);
     await service.reply({ ...english, messages: dto('Catan?').messages }, 'ip');
-    expect(llm.createMessage.mock.calls[0][0].system).toContain(
+    expect(systemText(llm.createMessage.mock.calls[0][0])).toContain(
       'Reply in English',
     );
   });
@@ -314,7 +318,7 @@ describe('AssistantService.reply', () => {
       expect(logModel.create).toHaveBeenCalledWith(
         expect.objectContaining({ source, location: 2 }),
       );
-      return llm.createMessage.mock.calls[0][0].system as string;
+      return systemText(llm.createMessage.mock.calls[0][0]);
     };
 
     const tablePrompt = await ask(AssistantSource.TABLE_QR);
