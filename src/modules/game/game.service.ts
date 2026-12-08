@@ -17,10 +17,14 @@ import { RedisKeys } from '../redis/redis.dto';
 import { RedisService } from '../redis/redis.service';
 import { AppWebSocketGateway } from '../websocket/websocket.gateway';
 import { BggGame } from './bgg-game.schema';
-import { GameDto } from './game.dto';
+import { GameDto, ManualGameDto } from './game.dto';
 import { Game } from './game.schema';
 import { RequestGameDto } from './requested-game.dto';
 import { RequestedGame } from './requested-game.schema';
+
+// Elle eklenen oyunların ID aralığı: BGG oyun ID'leri ~480 bin, baskı ID'leri
+// ~805 bin civarında; bu aralığa yıllarca ulaşmazlar ve çakışma olmaz
+export const MANUAL_GAME_ID_START = 10_000_000;
 
 @Injectable()
 export class GameService {
@@ -193,6 +197,36 @@ export class GameService {
   async addGameByDetails(gameDetails: GameDto) {
     const game = await this.gameModel.create(gameDetails);
     this.websocketGateway.emitGameChanged();
+    return game;
+  }
+
+  async addManualGame({ name, image, expansion }: ManualGameDto) {
+    const trimmedName = name.trim();
+    // Büyük-küçük harf ve kelime arası boşluk farkı aynı oyun sayılır
+    const namePattern = trimmedName
+      .split(/\s+/)
+      .map((word) => this.escapeRegex(word))
+      .join(String.raw`\s+`);
+    const sameNameGame = await this.gameModel.exists({
+      name: { $regex: String.raw`^\s*${namePattern}\s*$`, $options: 'i' },
+    });
+    if (sameNameGame) {
+      throw new ConflictException('Game with this name already exists');
+    }
+
+    const largestManualGame = await this.gameModel
+      .findOne({ _id: { $gte: MANUAL_GAME_ID_START } })
+      .sort({ _id: -1 })
+      .select('_id')
+      .lean();
+    const game = await this.gameModel.create({
+      _id: largestManualGame ? largestManualGame._id + 1 : MANUAL_GAME_ID_START,
+      name: trimmedName,
+      image: image ?? '',
+      thumbnail: image ?? '',
+      expansion: expansion ?? false,
+    });
+    await this.websocketGateway.emitGameChanged();
     return game;
   }
 
