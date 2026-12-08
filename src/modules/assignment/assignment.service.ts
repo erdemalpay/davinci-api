@@ -87,6 +87,14 @@ export class AssignmentService {
       );
     }
 
+    const verifier = createGameAssignmentDto.verifier?.trim() || undefined;
+    if (verifier && uniqueAssignedUsers.includes(verifier)) {
+      throw new HttpException(
+        'The verifier cannot verify their own assignment',
+        HttpStatus.BAD_REQUEST,
+      );
+    }
+
     const now = new Date();
     if (createGameAssignmentDto.dueDate < now) {
       throw new HttpException(
@@ -109,6 +117,8 @@ export class AssignmentService {
       priority:
         createGameAssignmentDto.priority ?? AssignmentPriorityEnum.MEDIUM,
       payload: createGameAssignmentDto.payload ?? {},
+      ...(verifier ? { verifier } : {}),
+      ...(createGameAssignmentDto.autoVerify ? { autoVerify: true } : {}),
       createdAt: now,
       updatedAt: now,
     };
@@ -148,6 +158,7 @@ export class AssignmentService {
       priority,
       assignedBy,
       assignedTo,
+      verifier,
       subjectEntityType,
       subjectEntityId,
       subjectId,
@@ -194,6 +205,16 @@ export class AssignmentService {
         assignedByArray.length > 1
           ? { $in: assignedByArray }
           : assignedByArray[0] ?? assignedBy;
+    }
+    if (verifier) {
+      const verifierArray = verifier
+        .split(',')
+        .map((item) => item.trim())
+        .filter(Boolean);
+      filter.verifier =
+        verifierArray.length > 1
+          ? { $in: verifierArray }
+          : verifierArray[0] ?? verifier;
     }
     if (assignedTo) {
       const assignedToArray = assignedTo
@@ -398,6 +419,25 @@ export class AssignmentService {
     }
 
     const previousAssignment = currentAssignment.toObject() as Assignment;
+
+    // The panel sends an empty string when the verifier select is cleared.
+    if (updateAssignmentDto.verifier === '') {
+      updateAssignmentDto = { ...updateAssignmentDto, verifier: null };
+    }
+
+    const nextAssignedTo = String(
+      updateAssignmentDto.assignedTo ?? previousAssignment.assignedTo,
+    );
+    const nextVerifier =
+      updateAssignmentDto.verifier === undefined
+        ? previousAssignment.verifier
+        : updateAssignmentDto.verifier;
+    if (nextVerifier && String(nextVerifier) === nextAssignedTo) {
+      throw new HttpException(
+        'The verifier cannot verify their own assignment',
+        HttpStatus.BAD_REQUEST,
+      );
+    }
 
     const assignment = await this.assignmentModel.findByIdAndUpdate(
       numericId,
