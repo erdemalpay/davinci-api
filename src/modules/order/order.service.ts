@@ -4201,7 +4201,10 @@ export class OrderService {
     const noOrderLockValue = `${user._id}-${Date.now()}-${Math.random()}`;
     const noOrderLockTtlSec = 30;
     const inFlightTtlSec = 30;
-    const mixedGuardTtlSec = 5;
+    // Real guard against true overlap only needs to outlive one Redis round-trip after commit
+    // (single-digit ms locally); 300ms leaves a wide safety margin while staying short enough
+    // that normal sequential clicks (e.g. paying each 1/n share one by one) are never blocked.
+    const mixedGuardTtlMs = 300;
 
     if (tableId) {
       const redisKeySlot = `{createCollection:${tableId}}`;
@@ -4242,7 +4245,7 @@ export class OrderService {
           // Keep a short-lived guard so no-orders requests right after this still get blocked.
           await this.redisService
             .getClient()
-            .set(withOrdersGuardKey, '1', 'EX', mixedGuardTtlSec);
+            .set(withOrdersGuardKey, '1', 'PX', mixedGuardTtlMs);
 
           incrementedOrdersInFlight = true;
         } else {
@@ -4285,7 +4288,7 @@ export class OrderService {
           // Keep a short-lived guard so with-orders requests right after this still get blocked.
           await this.redisService
             .getClient()
-            .set(noOrdersGuardKey, '1', 'EX', mixedGuardTtlSec);
+            .set(noOrdersGuardKey, '1', 'PX', mixedGuardTtlMs);
 
           acquiredNoOrderLock = true;
         }
