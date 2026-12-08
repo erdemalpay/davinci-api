@@ -7,6 +7,8 @@ import {
   CreateInventoryLocationDto,
   DeactivateInventoryBoxesDto,
   MoveInventoryBoxesDto,
+  UpdateInventoryBoxDto,
+  UpdateInventoryGameCodeDto,
 } from './inventory.dto';
 import { InventoryLocation } from './inventory.schema';
 import { InventoryService } from './inventory.service';
@@ -56,6 +58,15 @@ export class InventoryController {
     return this.inventoryService.deactivateBoxes(user, dto);
   }
 
+  @Patch('/boxes/:id')
+  updateBox(
+    @ReqUser() user: User,
+    @Param('id') id: string,
+    @Body() dto: UpdateInventoryBoxDto,
+  ) {
+    return this.inventoryService.updateBox(user, id, dto);
+  }
+
   @Get('/movements')
   findMovements() {
     return this.inventoryService.findMovements();
@@ -64,6 +75,15 @@ export class InventoryController {
   @Get('/games')
   findGames() {
     return this.inventoryService.findGames();
+  }
+
+  @Patch('/games/:id')
+  updateShortCode(
+    @ReqUser() user: User,
+    @Param('id') id: number,
+    @Body() dto: UpdateInventoryGameCodeDto,
+  ) {
+    return this.inventoryService.updateShortCode(user, id, dto);
   }
 
   @Get('/linkable-games')

@@ -1,6 +1,6 @@
 import { HttpException, HttpStatus, Injectable } from '@nestjs/common';
-import { InjectModel } from '@nestjs/mongoose';
-import { FilterQuery, Model, UpdateQuery } from 'mongoose';
+import { InjectConnection, InjectModel } from '@nestjs/mongoose';
+import { Connection, FilterQuery, Model, UpdateQuery } from 'mongoose';
 import { Game } from '../game/game.schema';
 import { User } from '../user/user.schema';
 import { AppWebSocketGateway } from '../websocket/websocket.gateway';
@@ -9,6 +9,8 @@ import {
   CreateInventoryBoxesDto,
   DeactivateInventoryBoxesDto,
   MoveInventoryBoxesDto,
+  UpdateInventoryBoxDto,
+  UpdateInventoryGameCodeDto,
 } from './inventory.dto';
 import {
   InventoryBox,
@@ -77,6 +79,7 @@ export class InventoryService {
     @InjectModel(InventoryGameCode.name)
     private gameCodeModel: Model<InventoryGameCode>,
     private readonly websocketGateway: AppWebSocketGateway,
+    @InjectConnection() private readonly conn: Connection,
   ) {}
 
   // Tek atomik $inc; iptal edilen kutuların numarası geri verilmez.
@@ -308,6 +311,111 @@ export class InventoryService {
       dto.note,
     );
     return { deactivated };
+  }
+
+  async updateBox(user: User, id: string, dto: UpdateInventoryBoxDto) {
+    const box = await this.boxModel.findOne({ _id: id, active: true }).lean();
+    if (!box) {
+      throw new HttpException('No active boxes found', HttpStatus.BAD_REQUEST);
+    }
+    if (Boolean(box.hasExpansion) === dto.hasExpansion) return box;
+    await this.boxModel.updateOne(
+      { _id: id },
+      { $set: { hasExpansion: dto.hasExpansion } },
+    );
+    await this.movementModel.create({
+      box: id,
+      game: box.game,
+      type: InventoryMovementType.UPDATE,
+      hasExpansion: dto.hasExpansion,
+      user: user._id,
+    });
+    this.websocketGateway.emitInventoryChanged();
+    return { ...box, hasExpansion: dto.hasExpansion };
+  }
+
+  // Kısaltma değişince oyunun tüm kutuları (pasifler dahil) yeni koda geçer,
+  // hareket geçmişi de yeni kodlara bağlanır. Tek işlem: hata olursa hiçbiri değişmez.
+  async updateShortCode(
+    user: User,
+    gameId: number,
+    dto: UpdateInventoryGameCodeDto,
+  ) {
+    const shortCode = dto.shortCode;
+    if (!SHORT_CODE_REGEX.test(shortCode)) {
+      throw new HttpException(
+        'Short code must be 2-5 letters or digits',
+        HttpStatus.BAD_REQUEST,
+      );
+    }
+    const session = await this.conn.startSession();
+    let changed = false;
+    let renamed = 0;
+    try {
+      await session.withTransaction(async () => {
+        const opts = { session };
+        const code = await this.gameCodeModel
+          .findOne({ _id: gameId }, null, opts)
+          .lean();
+        if (!code) {
+          throw new HttpException('Short code not set', HttpStatus.BAD_REQUEST);
+        }
+        if (code.shortCode === shortCode) return;
+        if (
+          await this.gameCodeModel.findOne({ shortCode }, null, opts).lean()
+        ) {
+          throw new HttpException(
+            'Short code is already used by another game',
+            HttpStatus.BAD_REQUEST,
+          );
+        }
+        await this.gameCodeModel.updateOne(
+          { _id: gameId },
+          { $set: { shortCode } },
+          opts,
+        );
+        const boxes = await this.boxModel
+          .find({ game: gameId }, null, opts)
+          .lean();
+        const renames = boxes.map((box) => ({
+          box,
+          newId: `${shortCode}-${box._id.split('-').pop()}`,
+        }));
+        await this.boxModel.insertMany(
+          renames.map(({ box, newId }) => ({ ...box, _id: newId })),
+          opts,
+        );
+        await this.boxModel.deleteMany(
+          { _id: { $in: boxes.map((box) => box._id) } },
+          opts,
+        );
+        await this.movementModel.bulkWrite(
+          renames.map(({ box, newId }) => ({
+            updateMany: {
+              filter: { box: box._id },
+              update: { $set: { box: newId } },
+            },
+          })),
+          opts,
+        );
+        await this.movementModel.create(
+          renames.map(({ box, newId }) => ({
+            box: newId,
+            game: gameId,
+            type: InventoryMovementType.UPDATE,
+            fromBox: box._id,
+            user: user._id,
+          })),
+          opts,
+        );
+        changed = true;
+        renamed = boxes.length;
+      });
+    } finally {
+      await session.endSession();
+    }
+    if (changed) this.websocketGateway.emitInventoryChanged();
+    return { shortCode, boxes: renamed };
   }
 
   // Tüketim iptali: o tüketimden üretilen kutular pasife alınır.

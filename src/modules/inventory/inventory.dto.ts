@@ -68,3 +68,13 @@ export class DeactivateInventoryBoxesDto {
   @IsString()
   note?: string;
 }
+
+export class UpdateInventoryBoxDto {
+  @IsBoolean()
+  hasExpansion: boolean;
+}
+
+export class UpdateInventoryGameCodeDto {
+  @IsString()
+  shortCode: string;
+}
