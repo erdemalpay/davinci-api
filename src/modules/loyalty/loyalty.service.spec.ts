@@ -352,6 +352,98 @@ describe('LoyaltyService.redeem when saving fails', () => {
   });
 });
 
+describe('LoyaltyService.returnCoupon', () => {
+  const account = { _id: 1, shopifyCustomerId: '777', balance: 20 };
+  const coupon = {
+    _id: 9,
+    account: 1,
+    code: 'PUAN-ABCD2345',
+    value: 100,
+    status: LoyaltyCouponStatus.ACTIVE,
+    shopifyDiscountId: 'gid://shopify/DiscountCodeNode/1',
+  };
+  const manager = { _id: 'erdem', role: { _id: 1 } } as any;
+
+  const prepare = (
+    found: any = coupon,
+    graphql = jest.fn().mockResolvedValue({}),
+  ) => {
+    const ctx = setup({ account, graphql });
+    ctx.couponModel.findById = jest.fn().mockResolvedValue(found);
+    ctx.couponModel.findOneAndUpdate = jest
+      .fn()
+      .mockResolvedValue({ ...found, status: LoyaltyCouponStatus.RETURNED });
+    return { ...ctx, graphql };
+  };
+
+  it('deletes the Shopify code, then gives the points back', async () => {
+    const { service, graphql, couponModel, transactionModel } = prepare();
+
+    const result = await service.returnCoupon(manager, 9);
+
+    expect(graphql).toHaveBeenCalledWith(
+      expect.stringContaining('discountCodeDelete'),
+      { id: 'gid://shopify/DiscountCodeNode/1' },
+      'discountCodeDelete.userErrors',
+    );
+    expect(couponModel.findOneAndUpdate.mock.calls[0][0]).toEqual({
+      _id: 9,
+      status: LoyaltyCouponStatus.ACTIVE,
+    });
+    expect(result.account.balance).toBe(120);
+    expect(transactionModel.saved[0]).toMatchObject({
+      type: LoyaltyTransactionType.COUPON_RETURN,
+      change: 100,
+      couponCode: 'PUAN-ABCD2345',
+      createdBy: 'erdem',
+    });
+  });
+
+  it('is for managers only', async () => {
+    const { service, graphql } = prepare();
+
+    await expect(
+      service.returnCoupon({ _id: 'gm', role: { _id: 2 } } as any, 9),
+    ).rejects.toThrow('sadece yönetici');
+    expect(graphql).not.toHaveBeenCalled();
+  });
+
+  it('refuses a used or expired coupon', async () => {
+    const { service, graphql } = prepare({
+      ...coupon,
+      status: LoyaltyCouponStatus.USED,
+    });
+
+    await expect(service.returnCoupon(manager, 9)).rejects.toThrow(
+      'Sadece aktif',
+    );
+    expect(graphql).not.toHaveBeenCalled();
+  });
+
+  it('gives nothing back when Shopify cannot delete the code', async () => {
+    const { service, couponModel } = prepare(
+      coupon,
+      jest.fn().mockRejectedValue(new Error('Shopify down')),
+    );
+    jest.spyOn(Logger.prototype, 'error').mockImplementation();
+
+    await expect(service.returnCoupon(manager, 9)).rejects.toThrow(
+      'silinemedi',
+    );
+    expect(couponModel.findOneAndUpdate).not.toHaveBeenCalled();
+  });
+
+  it('gives nothing back when an order used the coupon meanwhile', async () => {
+    const { service, couponModel, transactionModel } = prepare();
+    couponModel.findOneAndUpdate.mockResolvedValue(null);
+
+    await expect(service.returnCoupon(manager, 9)).rejects.toThrow(
+      'bu arada kullanıldı',
+    );
+    expect(transactionModel.saved).toHaveLength(0);
+  });
+});
+
 describe('LoyaltyService.markCouponsUsed', () => {
   it('marks only loyalty coupons of the order used', async () => {
     const { service, couponModel } = setup();

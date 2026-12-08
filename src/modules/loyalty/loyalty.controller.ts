@@ -86,6 +86,11 @@ export class LoyaltyController {
     return this.loyaltyService.findTransactions(filter);
   }
 
+  @Post('/coupons/:id/return')
+  returnCoupon(@ReqUser() user: User, @Param('id') id: string) {
+    return this.loyaltyService.returnCoupon(user, Number(id));
+  }
+
   @Get('/coupons')
   findCoupons(@Query() filter: LoyaltyCouponFilter) {
     return this.loyaltyService.findCoupons(filter);
