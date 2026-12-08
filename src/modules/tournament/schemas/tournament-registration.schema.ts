@@ -5,6 +5,8 @@ import { purifySchema } from 'src/lib/purifySchema';
 export enum RegistrationSource {
   QR = 'qr',
   SOCIAL = 'social',
+  // Instagram profilindeki linkle etkinlikler sayfasına gelip kayıt olanlar
+  INSTAGRAM = 'instagram',
   OTHER = 'other',
 }
 
