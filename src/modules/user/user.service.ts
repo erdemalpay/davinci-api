@@ -4,6 +4,7 @@ import {
   Injectable,
   OnModuleInit,
 } from '@nestjs/common';
+import { EventEmitter2 } from '@nestjs/event-emitter';
 import { InjectModel } from '@nestjs/mongoose';
 import { compare, hash } from 'bcrypt';
 import { randomInt } from 'crypto';
@@ -13,6 +14,10 @@ import {
   AssignmentStatusEnum,
   AssignmentTypeEnum,
 } from '../assignment/assignment.dto';
+import {
+  GAME_ASSIGNMENT_LEARNED,
+  GameAssignmentLearnedEvent,
+} from '../assignment/assignment.events';
 import { Assignment } from '../assignment/assignment.schema';
 import { AssignmentService } from '../assignment/assignment.service';
 import { Game } from '../game/game.schema';
@@ -44,6 +49,7 @@ export class UserService implements OnModuleInit {
     private readonly activityService: ActivityService,
     private readonly websocketGateway: AppWebSocketGateway,
     private readonly redisService: RedisService,
+    private readonly eventEmitter: EventEmitter2,
   ) {
     this.checkDefaultUser();
   }
@@ -256,6 +262,26 @@ export class UserService implements OnModuleInit {
     );
   }
 
+  private getAssignmentVerifierId(assignment: Assignment): string | null {
+    const verifier = assignment.verifier as unknown;
+    if (!verifier) return null;
+    return typeof verifier === 'object'
+      ? String((verifier as { _id?: string })._id ?? '') || null
+      : String(verifier);
+  }
+
+  // Managers and game managers can verify any game assignment; the GM chosen
+  // as the assignment's verifier can verify that one (never their own).
+  private canVerifyGameAssignment(user: User, assignment: Assignment): boolean {
+    if (this.isGameAssignmentVerifier(user)) return true;
+    const verifierId = this.getAssignmentVerifierId(assignment);
+    return (
+      !!verifierId &&
+      verifierId === user._id &&
+      verifierId !== this.getAssignmentAssignedToId(assignment)
+    );
+  }
+
   async completeGameLearningTask(
     user: User,
     assignmentId: number,
@@ -278,7 +304,7 @@ export class UserService implements OnModuleInit {
       );
     }
 
-    const updatedAssignment = await this.assignmentService.updateAssignment(
+    let updatedAssignment = await this.assignmentService.updateAssignment(
       assignmentId,
       isLearned
         ? {
@@ -306,6 +332,32 @@ export class UserService implements OnModuleInit {
         );
       });
 
+    if (isLearned && updatedAssignment.autoVerify) {
+      // Nobody in the cafe knows this game, so there is no one to check it.
+      const verified = await this.verifyGameLearningTask(
+        user,
+        assignmentId,
+        true,
+        { skipPermissionCheck: true },
+      );
+      updatedAssignment = verified.assignment;
+    } else if (isLearned) {
+      const verifierId = this.getAssignmentVerifierId(updatedAssignment);
+      if (verifierId && verifierId !== assignedToId) {
+        const assignee = await this.userModel
+          .findById(assignedToId)
+          .select('name')
+          .lean();
+        this.eventEmitter.emit(GAME_ASSIGNMENT_LEARNED, {
+          assignmentId: updatedAssignment._id,
+          title: updatedAssignment.title,
+          assignedTo: assignedToId,
+          assignedToName: assignee?.name ?? assignedToId,
+          verifier: verifierId,
+        } as GameAssignmentLearnedEvent);
+      }
+    }
+
     this.websocketGateway.emitUserChanged();
     this.websocketGateway.emitAssignmentChanged();
 
@@ -319,11 +371,15 @@ export class UserService implements OnModuleInit {
     user: User,
     assignmentId: number,
     isVerified = true,
+    options: { skipPermissionCheck?: boolean } = {},
   ) {
     const assignment = await this.assignmentService.findById(assignmentId);
     this.assertGameLearningAssignment(assignment);
 
-    if (!this.isGameAssignmentVerifier(user)) {
+    if (
+      !options.skipPermissionCheck &&
+      !this.canVerifyGameAssignment(user, assignment)
+    ) {
       throw new HttpException('Forbidden', HttpStatus.FORBIDDEN);
     }
 
@@ -401,11 +457,7 @@ export class UserService implements OnModuleInit {
     );
 
     this.activityService
-      .addActivity(
-        user,
-        ActivityType.VERIFY_GAME_ASSIGNMENT,
-        updatedAssignment,
-      )
+      .addActivity(user, ActivityType.VERIFY_GAME_ASSIGNMENT, updatedAssignment)
       .catch((error) => {
         console.error('Failed to add verify game assignment activity:', error);
       });
