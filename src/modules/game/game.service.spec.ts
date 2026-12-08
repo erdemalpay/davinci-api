@@ -55,10 +55,15 @@ describe('GameService.addManualGame', () => {
           largestManualId === null ? null : { _id: largestManualId },
         ),
     };
+    // Veritabanındaki regex eşleşmesini taklit eder
+    const exists = jest.fn(
+      async (filter: { name: { $regex: string; $options: string } }) => {
+        const pattern = new RegExp(filter.name.$regex, filter.name.$options);
+        return names.some((name) => pattern.test(name)) ? { _id: 1 } : null;
+      },
+    );
     const gameModel = {
-      find: jest.fn().mockReturnValue({
-        lean: jest.fn().mockResolvedValue(names.map((name) => ({ name }))),
-      }),
+      exists,
       findOne: jest.fn().mockReturnValue(findOneChain),
       create: jest.fn(async (game: object) => game),
     };
@@ -136,6 +141,36 @@ describe('GameService.addManualGame', () => {
       ConflictException,
     );
     expect(gameModel.create).not.toHaveBeenCalled();
+  });
+
+  it('checks the name in the database instead of loading all games', async () => {
+    const { service, gameModel } = setup([], null);
+
+    await service.addManualGame({ name: 'Azul Mini' });
+
+    expect(gameModel.exists).toHaveBeenCalledTimes(1);
+    expect(gameModel).not.toHaveProperty('find');
+  });
+
+  it('rejects a name that differs only in inner whitespace', async () => {
+    const { service } = setup(['Azul  Mini'], null);
+
+    await expect(service.addManualGame({ name: 'azul mini' })).rejects.toThrow(
+      ConflictException,
+    );
+  });
+
+  it('treats regex characters in the name literally', async () => {
+    const { service, gameModel } = setup(
+      ['Ticket.to.Ride', 'Catan (5-6)'],
+      null,
+    );
+
+    await service.addManualGame({ name: 'Ticket to Ride' });
+    await expect(
+      service.addManualGame({ name: 'catan (5-6)' }),
+    ).rejects.toThrow(ConflictException);
+    expect(gameModel.create).toHaveBeenCalledTimes(1);
   });
 
   it('emits gameChanged after create', async () => {

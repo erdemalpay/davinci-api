@@ -202,11 +202,15 @@ export class GameService {
 
   async addManualGame({ name, image, expansion }: ManualGameDto) {
     const trimmedName = name.trim();
-    const normalizedName = this.normalizeGameName(trimmedName);
-    const games = await this.gameModel.find({}, { name: 1 }).lean();
-    if (
-      games.some((game) => this.normalizeGameName(game.name) === normalizedName)
-    ) {
+    // Büyük-küçük harf ve kelime arası boşluk farkı aynı oyun sayılır
+    const namePattern = trimmedName
+      .split(/\s+/)
+      .map((word) => this.escapeRegex(word))
+      .join('\\s+');
+    const sameNameGame = await this.gameModel.exists({
+      name: { $regex: `^\\s*${namePattern}\\s*$`, $options: 'i' },
+    });
+    if (sameNameGame) {
       throw new ConflictException('Game with this name already exists');
     }
 
