@@ -416,7 +416,7 @@ export class LoyaltyService {
   /** Adds or removes the corporate tag on the Shopify customer (panel). */
   async setCorporate(shopifyCustomerId: string, isCorporate: boolean) {
     const settings = await this.getSettings();
-    const tag = (settings.excludedCustomerTag || 'kurumsal').trim();
+    const tag = (settings.excludedCustomerTag || 'b2b').trim();
     const mutation = isCorporate ? 'tagsAdd' : 'tagsRemove';
     await this.shopifyService.adminGraphQL(
       `mutation LoyaltyCorporate($id: ID!, $tags: [String!]!) {
