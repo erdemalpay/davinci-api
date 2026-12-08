@@ -222,7 +222,7 @@ export class GameService {
       thumbnail: image ?? '',
       expansion: expansion ?? false,
     });
-    this.websocketGateway.emitGameChanged();
+    await this.websocketGateway.emitGameChanged();
     return game;
   }
 
