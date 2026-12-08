@@ -5,6 +5,7 @@ import { randomInt } from 'node:crypto';
 import { ClientSession, Connection, Model } from 'mongoose';
 import { withSession } from 'src/utils/withSession';
 import { ShopifyService } from '../shopify/shopify.service';
+import { RoleEnum } from '../user/user.dto';
 import { User } from '../user/user.schema';
 import { AppWebSocketGateway } from '../websocket/websocket.gateway';
 import {
@@ -973,6 +974,87 @@ export class LoyaltyService {
         { session, requireBalance: true },
       ),
     );
+    this.websocketGateway.emitLoyaltyChanged();
+    return result;
+  }
+
+  /**
+   * Manager only: takes back an unused coupon and returns its points. The
+   * Shopify code is deleted first, so it can't be used after the points are back.
+   */
+  async returnCoupon(user: User, couponId: number) {
+    if (user?.role?._id !== RoleEnum.MANAGER) {
+      throw new HttpException(
+        'Kuponu puana sadece yönetici çevirebilir',
+        HttpStatus.FORBIDDEN,
+      );
+    }
+    const coupon = await this.couponModel.findById(Number(couponId));
+    if (!coupon) {
+      throw new HttpException('Kupon bulunamadı', HttpStatus.NOT_FOUND);
+    }
+    if (coupon.status !== LoyaltyCouponStatus.ACTIVE) {
+      throw new HttpException(
+        'Sadece aktif (kullanılmamış) kupon puana çevrilebilir',
+        HttpStatus.BAD_REQUEST,
+      );
+    }
+
+    if (coupon.shopifyDiscountId) {
+      try {
+        await this.shopifyService.adminGraphQL(
+          `mutation LoyaltyCouponReturn($id: ID!) {
+            discountCodeDelete(id: $id) {
+              deletedCodeDiscountId
+              userErrors { field message }
+            }
+          }`,
+          { id: coupon.shopifyDiscountId },
+          'discountCodeDelete.userErrors',
+        );
+      } catch (error) {
+        this.logger.error(
+          `Could not delete Shopify discount ${coupon.code} to return it`,
+          error?.stack ?? error,
+        );
+        throw new HttpException(
+          "Shopify'daki indirim kodu silinemedi, kupon puana çevrilmedi",
+          HttpStatus.BAD_GATEWAY,
+        );
+      }
+    }
+
+    const result = await this.inTransaction(async (session) => {
+      // Only if still unused: an order may have used it meanwhile.
+      const returned = await this.couponModel.findOneAndUpdate(
+        { _id: coupon._id, status: LoyaltyCouponStatus.ACTIVE },
+        { $set: { status: LoyaltyCouponStatus.RETURNED } },
+        withSession({ new: true }, session),
+      );
+      if (!returned) {
+        throw new HttpException(
+          'Kupon bu arada kullanıldı, puan iade edilmedi',
+          HttpStatus.CONFLICT,
+        );
+      }
+      const account = await this.accountModel.findById(
+        returned.account,
+        null,
+        withSession({}, session),
+      );
+      const change = await this.applyChange(
+        account,
+        LoyaltyTransactionType.COUPON_RETURN,
+        returned.value,
+        {
+          couponCode: returned.code,
+          note: 'Kupon panelden puana çevrildi',
+          createdBy: user?._id,
+        },
+        { session },
+      );
+      return { coupon: returned, ...change };
+    });
     this.websocketGateway.emitLoyaltyChanged();
     return result;
   }
