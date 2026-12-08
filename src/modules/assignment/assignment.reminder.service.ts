@@ -1,4 +1,5 @@
 import { Injectable, Logger } from '@nestjs/common';
+import { OnEvent } from '@nestjs/event-emitter';
 import { InjectModel } from '@nestjs/mongoose';
 import * as moment from 'moment-timezone';
 import { Model } from 'mongoose';
@@ -8,6 +9,10 @@ import {
 } from '../notification/notification.dto';
 import { NotificationService } from '../notification/notification.service';
 import { AssignmentStatusEnum, AssignmentTypeEnum } from './assignment.dto';
+import {
+  GAME_ASSIGNMENT_LEARNED,
+  GameAssignmentLearnedEvent,
+} from './assignment.events';
 import { Assignment } from './assignment.schema';
 
 export interface AssignmentReminderResult {
@@ -25,6 +30,34 @@ export class AssignmentReminderService {
     @InjectModel(Assignment.name) private assignmentModel: Model<Assignment>,
     private readonly notificationService: NotificationService,
   ) {}
+
+  // Tell the assignment's verifier GM that the game is waiting for their check.
+  @OnEvent(GAME_ASSIGNMENT_LEARNED)
+  async notifyVerifier(event: GameAssignmentLearnedEvent): Promise<void> {
+    try {
+      await this.notificationService.createNotification({
+        type: NotificationType.INFORMATION,
+        selectedUsers: [event.verifier],
+        seenBy: [],
+        event: NotificationEventType.GAMEASSIGNMENTVERIFYREQUEST,
+        message: {
+          key: 'GameAssignmentVerifyRequested',
+          params: {
+            assignmentId: event.assignmentId,
+            title: event.title,
+            assignedTo: event.assignedTo,
+            assignedToName: event.assignedToName,
+            navigate: '/profile',
+          },
+        },
+      });
+    } catch (error) {
+      this.logger.error(
+        `Failed to notify verifier of game assignment ${event.assignmentId}`,
+        error instanceof Error ? error.stack : String(error),
+      );
+    }
+  }
 
   async processGameAssignmentReminders(
     now: Date = new Date(),
