@@ -11,7 +11,7 @@ import {
 
 import { UpdateQuery } from 'mongoose';
 import { Public } from '../auth/public.decorator';
-import { GameDto } from './game.dto';
+import { GameDto, ManualGameDto } from './game.dto';
 import { Game } from './game.schema';
 import { GameService } from './game.service';
 import { RequestGameDto } from './requested-game.dto';
@@ -77,6 +77,11 @@ export class GameController {
   @Get()
   async getGames() {
     return this.gameService.getGames();
+  }
+
+  @Post('/manual')
+  async addManualGame(@Body() game: ManualGameDto) {
+    return this.gameService.addManualGame(game);
   }
 
   @Post()
