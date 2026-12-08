@@ -1,3 +1,4 @@
+import { Logger } from '@nestjs/common';
 import axios from 'axios';
 import { getBggThing } from 'bgg-xml-api-client';
 import { GameDto } from 'src/modules/game/game.dto';
@@ -31,6 +32,31 @@ type BggThingItem = {
   image?: string;
   thumbnail?: string;
 };
+
+// BGG'de ayrı oyun olmayan baskılar (ör. 786670 Azul Mini, Azul'un baskısı)
+type BggVersionItem = {
+  objectid?: number | string;
+  name?: string;
+  linkedname?: string;
+  imageurl?: string;
+  images?: { thumb?: string };
+  links?: { boardgameexpansion?: unknown[] };
+};
+
+const GEEKDO_REQUEST_CONFIG = {
+  headers: {
+    accept: 'text/javascript, text/html, application/xml, text/xml, */*',
+    origin: 'https://boardgamegeek.com',
+    referer: 'https://boardgamegeek.com/',
+    'x-requested-with': 'XMLHttpRequest',
+    'user-agent':
+      'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/145.0.0.0 Safari/537.36',
+  },
+  timeout: 20000,
+};
+
+// Hata nesnesi istek başlıklarını (BGG token) taşır; yalnızca mesaj loglanır
+const logger = new Logger('Bgg');
 
 const ensureBggHeaders = () => {
   const headers = axios.defaults.headers.common;
@@ -84,14 +110,40 @@ export const getGameDetails = async (
     const parsedItem = Array.isArray(item) ? item[0] : item;
     const game = toGameDto(parsedItem, id);
 
-    if (!game) {
-      console.warn(`Item not found with id: ${id}`);
+    // XML API baskıları tanımıyor; oyun bulunamazsa ID baskı olarak aranır
+    return game ?? (await getVersionDetails(id));
+  } catch (error) {
+    logger.error(`Error fetching game with id: ${id}`, error.message);
+    return;
+  }
+};
+
+const getVersionDetails = async (id: number): Promise<GameDto | undefined> => {
+  try {
+    const response = await axios.get<{ item?: BggVersionItem } | null>(
+      'https://api.geekdo.com/api/geekitems',
+      {
+        params: { objectid: id, objecttype: 'version' },
+        ...GEEKDO_REQUEST_CONFIG,
+      },
+    );
+    const item = response.data?.item;
+    const name = item?.linkedname || item?.name;
+
+    if (!item || !name) {
+      logger.warn(`Item not found with id: ${id}`);
       return;
     }
 
-    return game;
-  } catch (err) {
-    console.error(`Error fetching game with id: ${id}`, err);
+    return {
+      _id: Number(item.objectid ?? id),
+      name,
+      expansion: Boolean(item.links?.boardgameexpansion?.length),
+      image: item.imageurl ?? '',
+      thumbnail: item.images?.thumb ?? '',
+    };
+  } catch (error) {
+    logger.warn(`Version not found with id: ${id}`, error.message);
     return;
   }
 };
@@ -106,18 +158,7 @@ export const getBggHomeShoppingGames = async ({
   try {
     const response = await axios.get<BggHomeShoppingItem[]>(
       'https://api.geekdo.com/api/homeshopping',
-      {
-        params: { source, countries, page },
-        headers: {
-          accept: 'text/javascript, text/html, application/xml, text/xml, */*',
-          origin: 'https://boardgamegeek.com',
-          referer: 'https://boardgamegeek.com/',
-          'x-requested-with': 'XMLHttpRequest',
-          'user-agent':
-            'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/145.0.0.0 Safari/537.36',
-        },
-        timeout: 20000,
-      },
+      { params: { source, countries, page }, ...GEEKDO_REQUEST_CONFIG },
     );
 
     const games = (response.data || [])
@@ -131,7 +172,7 @@ export const getBggHomeShoppingGames = async ({
 
     return { games, errorCount: 0 };
   } catch (error) {
-    console.error('Error fetching BGG homeshopping page', error);
+    logger.error('Error fetching BGG homeshopping page', error.message);
     return { games: [], errorCount: 1 };
   }
 };
