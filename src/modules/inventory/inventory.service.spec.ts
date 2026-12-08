@@ -744,12 +744,14 @@ describe('updateShortCode', () => {
   });
 
   it('kutusu olmayan oyunda da kısaltmayı değiştirip emit eder', async () => {
-    const { service, gateway, gameCode, box } = buildRename({});
+    const { service, gateway, gameCode, box, movement } = buildRename({});
     box.find.mockReturnValue(leanOf([]));
     expect(
       await service.updateShortCode(user, 9, { shortCode: 'DERL' }),
     ).toEqual({ shortCode: 'DERL', boxes: 0 });
     expect(gameCode.updateOne).toHaveBeenCalled();
+    expect(box.insertMany).not.toHaveBeenCalled();
+    expect(movement.bulkWrite).not.toHaveBeenCalled();
     expect(gateway.emitInventoryChanged).toHaveBeenCalledTimes(1);
   });
 

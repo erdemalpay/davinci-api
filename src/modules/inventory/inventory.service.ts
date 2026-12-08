@@ -377,37 +377,40 @@ export class InventoryService {
         const boxes = await this.boxModel
           .find({ game: gameId }, null, opts)
           .lean();
-        const renames = boxes.map((box) => ({
-          box,
-          newId: `${shortCode}-${box._id.split('-').pop()}`,
-        }));
-        await this.boxModel.insertMany(
-          renames.map(({ box, newId }) => ({ ...box, _id: newId })),
-          opts,
-        );
-        await this.boxModel.deleteMany(
-          { _id: { $in: boxes.map((box) => box._id) } },
-          opts,
-        );
-        await this.movementModel.bulkWrite(
-          renames.map(({ box, newId }) => ({
-            updateMany: {
-              filter: { box: box._id },
-              update: { $set: { box: newId } },
-            },
-          })),
-          opts,
-        );
-        await this.movementModel.create(
-          renames.map(({ box, newId }) => ({
-            box: newId,
-            game: gameId,
-            type: InventoryMovementType.UPDATE,
-            fromBox: box._id,
-            user: user._id,
-          })),
-          opts,
-        );
+        // Kutusu olmayan oyunda yalnızca kısaltma değişir.
+        if (boxes.length) {
+          const renames = boxes.map((box) => ({
+            box,
+            newId: `${shortCode}-${box._id.split('-').pop()}`,
+          }));
+          await this.boxModel.insertMany(
+            renames.map(({ box, newId }) => ({ ...box, _id: newId })),
+            opts,
+          );
+          await this.boxModel.deleteMany(
+            { _id: { $in: boxes.map((box) => box._id) } },
+            opts,
+          );
+          await this.movementModel.bulkWrite(
+            renames.map(({ box, newId }) => ({
+              updateMany: {
+                filter: { box: box._id },
+                update: { $set: { box: newId } },
+              },
+            })),
+            opts,
+          );
+          await this.movementModel.create(
+            renames.map(({ box, newId }) => ({
+              box: newId,
+              game: gameId,
+              type: InventoryMovementType.UPDATE,
+              fromBox: box._id,
+              user: user._id,
+            })),
+            opts,
+          );
+        }
         changed = true;
         renamed = boxes.length;
       });
