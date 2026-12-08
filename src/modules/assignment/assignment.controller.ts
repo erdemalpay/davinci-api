@@ -3,6 +3,8 @@ import {
   Controller,
   Delete,
   Get,
+  HttpException,
+  HttpStatus,
   Param,
   Patch,
   Post,
@@ -10,6 +12,7 @@ import {
 } from '@nestjs/common';
 import { ApiResponse, ApiTags } from '@nestjs/swagger';
 import { ReqUser } from '../user/user.decorator';
+import { RoleEnum } from '../user/user.dto';
 import { User } from '../user/user.schema';
 import {
   AssignmentQueryDto,
@@ -20,6 +23,14 @@ import {
 import { Assignment } from './assignment.schema';
 import { AssignmentService } from './assignment.service';
 
+// Creating, editing and cancelling assignments is Manager-only. Learners and
+// verifiers use the /users game-learning endpoints, which check their own rights.
+export function assertAssignmentManager(user?: User) {
+  if (user?.role?._id !== RoleEnum.MANAGER) {
+    throw new HttpException('Forbidden', HttpStatus.FORBIDDEN);
+  }
+}
+
 @ApiTags('Assignment')
 @Controller('assignments')
 export class AssignmentController {
@@ -27,7 +38,11 @@ export class AssignmentController {
 
   @ApiResponse({ type: Assignment })
   @Post()
-  async create(@Body() createAssignmentDto: CreateAssignmentDto) {
+  async create(
+    @Body() createAssignmentDto: CreateAssignmentDto,
+    @ReqUser() user: User,
+  ) {
+    assertAssignmentManager(user);
     return this.assignmentService.createAssignment(createAssignmentDto);
   }
 
@@ -37,6 +52,7 @@ export class AssignmentController {
     @Body() createGameAssignmentDto: CreateGameAssignmentDto,
     @ReqUser() user: User,
   ) {
+    assertAssignmentManager(user);
     return this.assignmentService.createGameAssignments(
       createGameAssignmentDto,
       user,
@@ -62,6 +78,7 @@ export class AssignmentController {
     @Body() updateAssignmentDto: UpdateAssignmentDto,
     @ReqUser() user: User,
   ) {
+    assertAssignmentManager(user);
     return this.assignmentService.updateAssignment(
       id,
       updateAssignmentDto,
@@ -72,6 +89,7 @@ export class AssignmentController {
   @ApiResponse({ type: Assignment })
   @Delete(':id')
   async delete(@Param('id') id: string, @ReqUser() user: User) {
+    assertAssignmentManager(user);
     return this.assignmentService.deleteAssignment(id, user);
   }
 }
