@@ -27,7 +27,7 @@ const SHORT_CODE_REGEX = /^[A-Z0-9]{2,5}$/;
 // usernamify burada yetmez: ä, é gibi harfleri çevirmeden siler.
 function suggestShortCode(name: string, taken: Set<string>): string {
   const words = name
-    .replace(/ı/g, 'i')
+    .replaceAll('ı', 'i')
     .normalize('NFD')
     .replace(/[\u0300-\u036f'’]/g, '')
     .toUpperCase()
@@ -45,9 +45,11 @@ function suggestShortCode(name: string, taken: Set<string>): string {
   let code = [base, ...[3, 4, 5].map((length) => letters.slice(0, length))]
     .map((candidate) => candidate.slice(0, 5))
     .find((c) => SHORT_CODE_REGEX.test(c) && !taken.has(c));
-  for (let n = 2; !code; n++) {
+  let n = 2;
+  while (!code) {
     const numbered = `${base.slice(0, 5 - String(n).length)}${n}`;
     if (!taken.has(numbered)) code = numbered;
+    n++;
   }
   taken.add(code);
   return code;

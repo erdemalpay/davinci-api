@@ -44,6 +44,19 @@ describe('allocateNumbers', () => {
   });
 });
 
+function buildManualAdd() {
+  const game = { exists: jest.fn().mockResolvedValue({ _id: 1 }) };
+  const gameCode = {
+    findOne: jest.fn().mockReturnValue(leanOf({ shortCode: 'CAT' })),
+    findOneAndUpdate: jest.fn().mockReturnValue(leanOf({ seq: 1 })),
+  };
+  const box = { create: jest.fn(async (docs) => docs) };
+  const movement = { create: jest.fn(async (docs) => docs) };
+  const location = activeLocation();
+  const { service } = build({ game, gameCode, box, movement, location });
+  return { service, box };
+}
+
 describe('addBoxes', () => {
   it('pasif lokasyonda hiçbir şey yazmadan reddeder', async () => {
     const game = { exists: jest.fn() };
@@ -56,20 +69,7 @@ describe('addBoxes', () => {
   });
 
   it('ek paketli işaretini kutuya yazar', async () => {
-    const game = { exists: jest.fn().mockResolvedValue({ _id: 1 }) };
-    const gameCode = {
-      findOne: jest.fn().mockReturnValue(leanOf({ shortCode: 'CAT' })),
-      findOneAndUpdate: jest.fn().mockReturnValue(leanOf({ seq: 1 })),
-    };
-    const box = { create: jest.fn(async (docs) => docs) };
-    const movement = { create: jest.fn(async (docs) => docs) };
-    const { service } = build({
-      game,
-      gameCode,
-      box,
-      movement,
-      location: activeLocation(),
-    });
+    const { service, box } = buildManualAdd();
     await service.addBoxes(user, {
       game: 1,
       location: 3,
@@ -82,20 +82,7 @@ describe('addBoxes', () => {
   });
 
   it('MANUAL kaynaklı kutu üretir', async () => {
-    const game = { exists: jest.fn().mockResolvedValue({ _id: 1 }) };
-    const gameCode = {
-      findOne: jest.fn().mockReturnValue(leanOf({ shortCode: 'CAT' })),
-      findOneAndUpdate: jest.fn().mockReturnValue(leanOf({ seq: 1 })),
-    };
-    const box = { create: jest.fn(async (docs) => docs) };
-    const movement = { create: jest.fn(async (docs) => docs) };
-    const { service } = build({
-      game,
-      gameCode,
-      box,
-      movement,
-      location: activeLocation(),
-    });
+    const { service, box } = buildManualAdd();
     expect(
       await service.addBoxes(user, { game: 1, location: 3, quantity: 1 }),
     ).toEqual(['CAT-1']);
