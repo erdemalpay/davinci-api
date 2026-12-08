@@ -206,9 +206,9 @@ export class GameService {
     const namePattern = trimmedName
       .split(/\s+/)
       .map((word) => this.escapeRegex(word))
-      .join('\\s+');
+      .join(String.raw`\s+`);
     const sameNameGame = await this.gameModel.exists({
-      name: { $regex: `^\\s*${namePattern}\\s*$`, $options: 'i' },
+      name: { $regex: String.raw`^\s*${namePattern}\s*$`, $options: 'i' },
     });
     if (sameNameGame) {
       throw new ConflictException('Game with this name already exists');
