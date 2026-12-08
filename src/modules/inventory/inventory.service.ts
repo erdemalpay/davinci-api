@@ -22,6 +22,37 @@ import {
 // Oyun kısaltması: 2-5 büyük harf veya rakam (kutu kodu: CAT-1).
 const SHORT_CODE_REGEX = /^[A-Z0-9]{2,5}$/;
 
+// Oyun adından, kullanılmayan bir kısaltma önerir ve `taken` içine ekler.
+// İlk kelimeden 2 harf alınır ki aynı serinin oyunları aynı başlasın (AZU, AZD).
+// usernamify burada yetmez: ä, é gibi harfleri çevirmeden siler.
+function suggestShortCode(name: string, taken: Set<string>): string {
+  const words = name
+    .replace(/ı/g, 'i')
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f'’]/g, '')
+    .toUpperCase()
+    .split(/[^A-Z0-9]+/)
+    .filter((word) => word && word !== 'OF' && word !== 'THE');
+  const letters = words.join('') || 'GAME';
+  const base =
+    words.length > 1
+      ? words[0].slice(0, 2) +
+        words
+          .slice(1)
+          .map((word) => word[0])
+          .join('')
+      : letters.slice(0, 3);
+  let code = [base, ...[3, 4, 5].map((length) => letters.slice(0, length))]
+    .map((candidate) => candidate.slice(0, 5))
+    .find((c) => SHORT_CODE_REGEX.test(c) && !taken.has(c));
+  for (let n = 2; !code; n++) {
+    const numbered = `${base.slice(0, 5 - String(n).length)}${n}`;
+    if (!taken.has(numbered)) code = numbered;
+  }
+  taken.add(code);
+  return code;
+}
+
 type CreateBoxesInput = {
   game: number;
   quantity: number;
@@ -29,6 +60,7 @@ type CreateBoxesInput = {
   source: InventoryBoxSource;
   shortCode?: string;
   stockHistory?: number;
+  hasExpansion?: boolean;
 };
 
 @Injectable()
@@ -152,6 +184,7 @@ export class InventoryService {
       location: input.location,
       source: input.source,
       stockHistory: input.stockHistory,
+      hasExpansion: input.hasExpansion,
       active: true,
     }));
     await this.boxModel.create(boxes);
@@ -343,9 +376,19 @@ export class InventoryService {
   }
 
   // Ürün bağı aranmaz: tüketimsiz (elle) kutu eklemede tüm oyunlar seçilebilir.
+  // Kısaltması olmayana öneri eklenir; ada göre sıra, "Azul"un "AZU"yu almasını sağlar.
   async findGames() {
-    const games = await this.gameModel.find({}, { name: 1 }).lean();
-    return this.withShortCodes(games);
+    const games = await this.gameModel
+      .find({}, { name: 1 })
+      .sort({ name: 1 })
+      .lean();
+    const coded = await this.withShortCodes(games);
+    const taken = new Set(coded.map((game) => game.shortCode));
+    return coded.map((game) =>
+      game.shortCode
+        ? game
+        : { ...game, suggestedCode: suggestShortCode(game.name, taken) },
+    );
   }
 
   private async withShortCodes<T extends { _id: number }>(games: T[]) {
