@@ -44,6 +44,19 @@ describe('allocateNumbers', () => {
   });
 });
 
+function buildManualAdd() {
+  const game = { exists: jest.fn().mockResolvedValue({ _id: 1 }) };
+  const gameCode = {
+    findOne: jest.fn().mockReturnValue(leanOf({ shortCode: 'CAT' })),
+    findOneAndUpdate: jest.fn().mockReturnValue(leanOf({ seq: 1 })),
+  };
+  const box = { create: jest.fn(async (docs) => docs) };
+  const movement = { create: jest.fn(async (docs) => docs) };
+  const location = activeLocation();
+  const { service } = build({ game, gameCode, box, movement, location });
+  return { service, box };
+}
+
 describe('addBoxes', () => {
   it('pasif lokasyonda hiçbir şey yazmadan reddeder', async () => {
     const game = { exists: jest.fn() };
@@ -55,21 +68,21 @@ describe('addBoxes', () => {
     expect(game.exists).not.toHaveBeenCalled();
   });
 
-  it('MANUAL kaynaklı kutu üretir', async () => {
-    const game = { exists: jest.fn().mockResolvedValue({ _id: 1 }) };
-    const gameCode = {
-      findOne: jest.fn().mockReturnValue(leanOf({ shortCode: 'CAT' })),
-      findOneAndUpdate: jest.fn().mockReturnValue(leanOf({ seq: 1 })),
-    };
-    const box = { create: jest.fn(async (docs) => docs) };
-    const movement = { create: jest.fn(async (docs) => docs) };
-    const { service } = build({
-      game,
-      gameCode,
-      box,
-      movement,
-      location: activeLocation(),
+  it('ek paketli işaretini kutuya yazar', async () => {
+    const { service, box } = buildManualAdd();
+    await service.addBoxes(user, {
+      game: 1,
+      location: 3,
+      quantity: 1,
+      hasExpansion: true,
     });
+    expect(box.create).toHaveBeenCalledWith([
+      expect.objectContaining({ _id: 'CAT-1', hasExpansion: true }),
+    ]);
+  });
+
+  it('MANUAL kaynaklı kutu üretir', async () => {
+    const { service, box } = buildManualAdd();
     expect(
       await service.addBoxes(user, { game: 1, location: 3, quantity: 1 }),
     ).toEqual(['CAT-1']);
@@ -369,25 +382,70 @@ describe('findLinkableGames', () => {
   });
 });
 
+function buildGames(
+  names: string[],
+  codes: { _id: number; shortCode: string }[] = [],
+) {
+  const docs = names.map((name, i) => ({ _id: i + 1, name }));
+  const game = {
+    find: jest.fn().mockReturnValue({ sort: () => leanOf(docs) }),
+  };
+  const gameCode = { find: jest.fn().mockReturnValue(leanOf(codes)) };
+  return { ...build({ game, gameCode }), game };
+}
+
 describe('findGames', () => {
   it('ürün bağına bakmadan tüm oyunları, kısaltmasıyla döner', async () => {
-    const game = {
-      find: jest.fn().mockReturnValue(
-        leanOf([
-          { _id: 1, name: 'Catan' },
-          { _id: 2, name: 'Pixies' },
-        ]),
-      ),
-    };
-    const gameCode = {
-      find: jest.fn().mockReturnValue(leanOf([{ _id: 1, shortCode: 'CAT' }])),
-    };
-    const { service } = build({ game, gameCode });
+    const { service, game } = buildGames(
+      ['Catan', 'Pixies'],
+      [{ _id: 1, shortCode: 'CAT' }],
+    );
     expect(await service.findGames()).toEqual([
       { _id: 1, name: 'Catan', shortCode: 'CAT' },
-      { _id: 2, name: 'Pixies', shortCode: undefined },
+      {
+        _id: 2,
+        name: 'Pixies',
+        shortCode: undefined,
+        suggestedCode: 'PIX',
+      },
     ]);
     expect(game.find).toHaveBeenCalledWith({}, { name: 1 });
+  });
+
+  it('benzer adlara farklı ve geçerli öneriler üretir', async () => {
+    const { service } = buildGames([
+      'Azul',
+      'Azul Duel',
+      'Azul: Queen’s Garden',
+      'Azul: Stained Glass of Sintra',
+      'Bärenpark',
+      'Carcassonne',
+      'Cartagena',
+      'Carson City Big Box Edition Deluxe',
+      'Şah',
+      'Şah!',
+      'Şah?',
+      'X',
+      '!!!',
+    ]);
+    const codes = (await service.findGames()).map(
+      (g) => (g as { suggestedCode?: string }).suggestedCode,
+    );
+    expect(codes).toEqual([
+      'AZU',
+      'AZD',
+      'AZQG',
+      'AZSGS',
+      'BAR',
+      'CAR',
+      'CART',
+      'CACBB',
+      'SAH',
+      'SAH2',
+      'SAH3',
+      'X2',
+      'GAM',
+    ]);
   });
 });
 

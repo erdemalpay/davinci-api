@@ -1,6 +1,7 @@
 import {
   ArrayNotEmpty,
   IsArray,
+  IsBoolean,
   IsInt,
   Max,
   IsNumber,
@@ -37,6 +38,10 @@ export class CreateInventoryBoxesDto {
   @IsOptional()
   @IsString()
   shortCode?: string;
+
+  @IsOptional()
+  @IsBoolean()
+  hasExpansion?: boolean;
 }
 
 export class MoveInventoryBoxesDto {

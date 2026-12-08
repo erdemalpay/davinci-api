@@ -69,6 +69,10 @@ export class InventoryBox extends Document {
   @Prop({ required: false, type: Number, index: true })
   stockHistory?: number;
 
+  // Kutunun içinde ek paket de var.
+  @Prop({ required: false })
+  hasExpansion?: boolean;
+
   @Prop({ required: true, default: true })
   active: boolean;
 }
