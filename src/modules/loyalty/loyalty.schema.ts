@@ -217,7 +217,7 @@ export class LoyaltySettings extends Document {
 
   // Shopify customer tag that keeps a customer out of the program (corporate
   // buyers with their own discount).
-  @Prop({ type: String, default: 'kurumsal' })
+  @Prop({ type: String, default: 'b2b' })
   excludedCustomerTag: string;
 
   @Prop({ type: Number, default: 30 })
