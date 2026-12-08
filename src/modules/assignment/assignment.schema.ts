@@ -81,6 +81,16 @@ export class Assignment extends Document {
   @Prop({ required: false, type: String, ref: User.name })
   verifiedBy?: string;
 
+  // GM who checks that the assignee really learned the game. Managers and
+  // game managers can always verify too.
+  @Prop({ required: false, type: String, ref: User.name })
+  verifier?: string;
+
+  // Verified automatically as soon as the assignee marks it learned
+  // (games nobody in the cafe knows yet).
+  @Prop({ required: false, type: Boolean })
+  autoVerify?: boolean;
+
   @Prop({ type: Date })
   fiveDayReminderSentAt?: Date;
 

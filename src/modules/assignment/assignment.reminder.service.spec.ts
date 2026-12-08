@@ -229,4 +229,30 @@ describe('AssignmentReminderService', () => {
       failures: 1,
     });
   });
+
+  it('notifies the verifier GM when a game is marked learned', async () => {
+    await service.notifyVerifier({
+      assignmentId: 7,
+      title: 'Sky Team',
+      assignedTo: 'kadir',
+      assignedToName: 'Kadir',
+      verifier: 'oyku',
+    });
+
+    expect(notificationService.createNotification).toHaveBeenCalledWith(
+      expect.objectContaining({
+        type: NotificationType.INFORMATION,
+        selectedUsers: ['oyku'],
+        event: NotificationEventType.GAMEASSIGNMENTVERIFYREQUEST,
+        message: {
+          key: 'GameAssignmentVerifyRequested',
+          params: expect.objectContaining({
+            title: 'Sky Team',
+            assignedToName: 'Kadir',
+            navigate: '/profile',
+          }),
+        },
+      }),
+    );
+  });
 });

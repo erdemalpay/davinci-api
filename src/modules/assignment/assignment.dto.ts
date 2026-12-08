@@ -3,6 +3,7 @@ import { Transform, Type } from 'class-transformer';
 import {
   ArrayNotEmpty,
   IsArray,
+  IsBoolean,
   IsDate,
   IsEnum,
   IsNotEmpty,
@@ -104,6 +105,16 @@ export class CreateAssignmentDto {
 
   @ApiProperty({ required: false })
   @IsOptional()
+  @IsString()
+  verifier?: string;
+
+  @ApiProperty({ required: false })
+  @IsOptional()
+  @IsBoolean()
+  autoVerify?: boolean;
+
+  @ApiProperty({ required: false })
+  @IsOptional()
   @IsObject()
   payload?: Record<string, unknown>;
 }
@@ -177,6 +188,16 @@ export class UpdateAssignmentDto {
 
   @ApiProperty({ required: false })
   @IsOptional()
+  @IsString()
+  verifier?: string | null;
+
+  @ApiProperty({ required: false })
+  @IsOptional()
+  @IsBoolean()
+  autoVerify?: boolean;
+
+  @ApiProperty({ required: false })
+  @IsOptional()
   @IsObject()
   payload?: Record<string, unknown>;
 }
@@ -211,6 +232,11 @@ export class AssignmentQueryDto {
   @IsOptional()
   @IsString()
   assignedTo?: string;
+
+  @ApiProperty({ required: false })
+  @IsOptional()
+  @IsString()
+  verifier?: string;
 
   @ApiProperty({ required: false })
   @IsOptional()
@@ -316,6 +342,16 @@ export class CreateGameAssignmentDto {
   @IsOptional()
   @IsEnum(AssignmentPriorityEnum)
   priority?: AssignmentPriorityEnum;
+
+  @ApiProperty({ required: false })
+  @IsOptional()
+  @IsString()
+  verifier?: string;
+
+  @ApiProperty({ required: false })
+  @IsOptional()
+  @IsBoolean()
+  autoVerify?: boolean;
 
   @ApiProperty({ required: false })
   @IsOptional()
