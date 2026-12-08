@@ -63,8 +63,9 @@ const mongooseModule = MongooseModule.forFeatureAsync([
   createAutoIncrementConfig(Order.name, OrderSchema),
   { name: Kitchen.name, useFactory: () => KitchenSchema },
   { name: User.name, useFactory: () => UserSchema },
-  // Read-only: game names for the TV screen.
-  createAutoIncrementConfig(Game.name, GameSchema),
+  // Read-only: game names for the TV screen. Game _id is the BGG id, so no
+  // auto-increment here (the plugin would overwrite it on every new game).
+  { name: Game.name, useFactory: () => GameSchema },
 ]);
 
 @Module({
