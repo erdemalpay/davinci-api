@@ -310,15 +310,20 @@ export class AssignmentService {
                   then: 0, // NOSONAR
                 },
                 {
-                  case: { $eq: ['$status', AssignmentStatusEnum.ASSIGNED] },
+                  // Learned, waiting for the verifier: keep these on the first page.
+                  case: { $eq: ['$status', AssignmentStatusEnum.IN_PROGRESS] },
                   then: 1, // NOSONAR
                 },
                 {
-                  case: { $eq: ['$status', AssignmentStatusEnum.COMPLETED] },
+                  case: { $eq: ['$status', AssignmentStatusEnum.ASSIGNED] },
                   then: 2, // NOSONAR
                 },
+                {
+                  case: { $eq: ['$status', AssignmentStatusEnum.COMPLETED] },
+                  then: 3, // NOSONAR
+                },
               ],
-              default: 3,
+              default: 4,
             },
           },
         },
