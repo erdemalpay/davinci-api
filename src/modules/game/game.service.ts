@@ -15,6 +15,7 @@ import { BackInStockService } from '../back-in-stock/back-in-stock.service';
 import { Gameplay } from '../gameplay/gameplay.schema';
 import { RedisKeys } from '../redis/redis.dto';
 import { RedisService } from '../redis/redis.service';
+import { User } from '../user/user.schema';
 import { AppWebSocketGateway } from '../websocket/websocket.gateway';
 import { BggGame } from './bgg-game.schema';
 import { GameDto, ManualGameDto } from './game.dto';
@@ -37,6 +38,8 @@ export class GameService {
     private bggGameModel: Model<BggGame>,
     @InjectModel(RequestedGame.name)
     private requestedGameModel: Model<RequestedGame>,
+    @InjectModel(User.name)
+    private userModel: Model<User>,
     private readonly websocketGateway: AppWebSocketGateway,
     private readonly redisService: RedisService,
     @Inject(forwardRef(() => BackInStockService))
@@ -240,6 +243,16 @@ export class GameService {
 
   async remove(id: number) {
     const game = await this.gameModel.findByIdAndDelete(id);
+    if (game) {
+      // Silinen oyun, onu bilen kullanıcıların "bildiğim oyunlar" listesinden de çıkar
+      const { modifiedCount } = await this.userModel.updateMany(
+        { 'userGames.game': id },
+        { $pull: { userGames: { game: id } } },
+      );
+      if (modifiedCount > 0) {
+        await this.websocketGateway.emitUserChanged();
+      }
+    }
     this.websocketGateway.emitGameChanged();
     return game;
   }
