@@ -495,6 +495,13 @@ export class MenuService {
     });
   }
 
+  async findNeotroyGameItems() {
+    return this.itemModel.find({
+      isNeotroyGame: true,
+      deleted: { $ne: true },
+    });
+  }
+
   async findPreOrderItems() {
     return this.itemModel.find({
       isPreOrder: true,

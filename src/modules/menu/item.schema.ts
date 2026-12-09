@@ -45,6 +45,10 @@ export class MenuItem extends Document {
   @Prop({ required: false, type: Boolean, default: false })
   isDaVinciGame: boolean;
 
+  /** Neotroy Games yayını; satışta "Neotroy Oyunları" raporuna girer */
+  @Prop({ required: false, type: Boolean, default: false })
+  isNeotroyGame: boolean;
+
   @Prop({ required: false, type: Boolean, default: false })
   isPreOrder: boolean;
 
