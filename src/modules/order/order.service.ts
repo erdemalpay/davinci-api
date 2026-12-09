@@ -56,6 +56,7 @@ import {
   CreateRetailerOrderRequestDto,
   DAVINCI_GAME_CATEGORY_FILTER_VALUE,
   ItemPlatformOrdersQueryDto,
+  NEOTROY_GAME_CATEGORY_FILTER_VALUE,
   OrderCollectionStatus,
   OrderQueryDto,
   OrderStatus,
@@ -465,19 +466,33 @@ export class OrderService {
         const isDaVinciGameCategorySelected = categoryTokens.includes(
           DAVINCI_GAME_CATEGORY_FILTER_VALUE,
         );
+        const isNeotroyGameCategorySelected = categoryTokens.includes(
+          NEOTROY_GAME_CATEGORY_FILTER_VALUE,
+        );
         const categoryArray = categoryTokens
-          .filter((token) => token !== DAVINCI_GAME_CATEGORY_FILTER_VALUE)
+          .filter(
+            (token) =>
+              token !== DAVINCI_GAME_CATEGORY_FILTER_VALUE &&
+              token !== NEOTROY_GAME_CATEGORY_FILTER_VALUE,
+          )
           .map(Number);
-        const [items, daVinciGameItems] = await Promise.all([
+        const [items, daVinciGameItems, neotroyGameItems] = await Promise.all([
           categoryArray.length > 0
             ? this.menuService.findItemsInCategoryArray(categoryArray)
             : [],
           isDaVinciGameCategorySelected
             ? this.menuService.findDaVinciGameItems()
             : [],
+          isNeotroyGameCategorySelected
+            ? this.menuService.findNeotroyGameItems()
+            : [],
         ]);
         itemIds = Array.from(
-          new Set([...items, ...daVinciGameItems].map((item) => item._id)),
+          new Set(
+            [...items, ...daVinciGameItems, ...neotroyGameItems].map(
+              (item) => item._id,
+            ),
+          ),
         );
       }
       // Sipariş dokümanında retailer alanı yok; toptan bağlantısı tahsilat

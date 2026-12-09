@@ -154,6 +154,10 @@ export class CreateItemDto {
 
   @IsOptional()
   @IsBoolean()
+  isNeotroyGame?: boolean;
+
+  @IsOptional()
+  @IsBoolean()
   isPreOrder?: boolean;
 }
 export class CreateBulkItemDto {
