@@ -79,6 +79,7 @@ import {
   planPickupReadiness,
   toPickupFulfillmentOrders,
 } from './shopify.pickup-plan';
+import { planOrderSync, ShopifySyncOrder } from './shopify.order-sync-plan';
 import { planRefundActions } from './shopify.refund-plan';
 
 const NEORAMA_DEPO_LOCATION = 6;
@@ -3644,8 +3645,262 @@ export class ShopifyService {
     }
   }
 
+  // Panelden senkron için satırların güncel adedi, "stoka geri ekle" bilgisi
+  // ve net ödeme.
+  async getOrderForSync(orderId: string): Promise<ShopifySyncOrder | null> {
+    const query = `
+      query GetOrderForSync($orderId: ID!) {
+        order(id: $orderId) {
+          netPaymentSet {
+            shopMoney {
+              amount
+            }
+          }
+          lineItems(first: 100) {
+            edges {
+              node {
+                id
+                currentQuantity
+              }
+            }
+          }
+          refunds {
+            refundLineItems(first: 100) {
+              edges {
+                node {
+                  restockType
+                  lineItem {
+                    id
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    `;
+
+    const response = await this.executeGraphQLRequest(async () => {
+      const client = await this.getGraphQLClient();
+      return await client.request(query, {
+        variables: { orderId: `gid://shopify/Order/${orderId}` },
+      });
+    });
+
+    this.handleGraphQLErrors(response);
+
+    return response.data.order;
+  }
+
   // orders/edited webhook'u — mevcut bir siparişte düzenleme kaydedildiğinde
   // tetiklenir. Gövde: { order_edit: { order_id, line_items: { additions, removals } } }
+  // Webhook kaçtığında ya da yanlış işlendiğinde panel satırlarını Shopify'daki
+  // siparişe eşitler. Tahsilat satırlarla birlikte güncellenir; Shopify net
+  // ödemesiyle tutmuyorsa sadece bildirilir.
+  async syncShopifyOrder(user: User, shopifyOrderId: string) {
+    const shopifyOrder = await this.getOrderForSync(shopifyOrderId);
+    if (!shopifyOrder) {
+      throw new HttpException('Shopify order not found', HttpStatus.NOT_FOUND);
+    }
+
+    const toLineItemId = (gid: string) => gid.split('/').pop();
+    const restockedLineItemIds = new Set(
+      shopifyOrder.refunds
+        .flatMap((refund) => refund.refundLineItems.edges)
+        .filter((edge) => edge.node.restockType !== 'NO_RESTOCK')
+        .map((edge) => toLineItemId(edge.node.lineItem.id)),
+    );
+    const shopifyLines = shopifyOrder.lineItems.edges.map((edge) => {
+      const lineItemId = toLineItemId(edge.node.id);
+      return {
+        lineItemId,
+        currentQuantity: edge.node.currentQuantity,
+        isRestocked: restockedLineItemIds.has(lineItemId),
+      };
+    });
+
+    const plan = planOrderSync(
+      shopifyLines,
+      await this.orderService.findByShopifyOrderId(shopifyOrderId),
+    );
+
+    for (const cancel of plan.cancels) {
+      await this.orderService.cancelShopifyOrder(
+        user,
+        cancel.lineItemId,
+        cancel.quantity,
+        cancel.restock,
+      );
+    }
+    const { createdOrders } = await this.addShopifyLineItems(
+      shopifyOrderId,
+      plan.additions,
+    );
+
+    const collections = await this.orderService.findActiveShopifyCollections(
+      shopifyOrderId,
+    );
+    const panelAmount = collections.reduce(
+      (sum, collection) =>
+        sum +
+        collection.amount -
+        (collection.shopifyDiscountAmount ?? 0) +
+        (collection.shopifyShippingAmount ?? 0),
+      0,
+    );
+    const shopifyNetPayment = Number(
+      shopifyOrder.netPaymentSet.shopMoney.amount,
+    );
+
+    return {
+      cancelledCount: plan.cancels.length,
+      addedCount: createdOrders.length,
+      panelAmount,
+      shopifyNetPayment,
+      isAmountMatched: Math.abs(panelAmount - shopifyNetPayment) < 0.01,
+    };
+  }
+
+  // orders/edited webhook'u ve panelden senkron, Shopify'da eklenen satırları
+  // panelde sipariş oluşturma webhook'undaki gibi açar.
+  private async addShopifyLineItems(
+    shopifyOrderId: string,
+    additions: { lineItemId?: string; quantity?: number }[],
+  ) {
+    const createdOrders: Array<{ order: number; paidQuantity: number }> = [];
+    let addedAmount = 0;
+    let collectionId: number | null = null;
+
+    const constantUser = await this.userService.findByIdWithoutPopulate('dv');
+    if (!constantUser) {
+      throw new HttpException(
+        'Constant user not found',
+        HttpStatus.BAD_REQUEST,
+      );
+    }
+
+    // Müşteri/adres bilgisi payload'da yok; aynı siparişin mevcut satırından alıyoruz.
+    const siblingOrder = await this.orderService.findShopifyOrderWithCustomer(
+      shopifyOrderId,
+    );
+
+    if (!siblingOrder?.shopifyCustomer) {
+      this.logger.warn(
+        `No existing order row with shopifyCustomer for shopifyOrderId ${shopifyOrderId}, skipping additions`,
+      );
+    } else {
+      const lineItemNodes = await this.getLineItemsForOrder(shopifyOrderId);
+      const lineItemsById = new Map<string, any>(
+        lineItemNodes.map((node: any) => [node?.id?.split('/').pop(), node]),
+      );
+
+      for (const addition of additions) {
+        try {
+          const lineItemId = addition.lineItemId;
+          if (!lineItemId) {
+            continue;
+          }
+
+          const node = lineItemsById.get(lineItemId);
+          if (!node) {
+            this.logger.warn(
+              `Line item ${lineItemId} not found on Shopify order ${shopifyOrderId}`,
+            );
+            continue;
+          }
+
+          // Mükerrer webhook koruması.
+          const existing = await this.orderService.findByShopifyOrderLineItemId(
+            lineItemId,
+          );
+          if (existing) {
+            this.logger.log(
+              `Order already exists for shopify line item id: ${lineItemId}, skipping to next item.`,
+            );
+            continue;
+          }
+
+          const productId = node?.product?.legacyResourceId?.toString();
+          const foundMenuItem = productId
+            ? await this.menuService.findByShopifyId(productId)
+            : null;
+          if (!foundMenuItem?.matchedProduct) {
+            this.logger.log(`Menu item not found for productId: ${productId}`);
+            continue;
+          }
+
+          const unitPrice = parseFloat(
+            node?.originalUnitPriceSet?.shopMoney?.amount ?? '0',
+          );
+          const quantity = addition.quantity ?? node?.quantity ?? 1;
+
+          const createOrderObject: CreateOrderDto = {
+            item: foundMenuItem._id,
+            quantity,
+            note: '',
+            discount: undefined,
+            discountNote: '',
+            isOnlinePrice: false,
+            location: 4,
+            unitPrice,
+            paidQuantity: quantity,
+            status: OrderStatus.AUTOSERVED,
+            stockLocation: 6,
+            createdAt: new Date(),
+            tableDate: new Date(),
+            createdBy: constantUser?._id,
+            stockNote: StockHistoryStatusEnum.SHOPIFYORDERCREATE,
+            shopifyOrderId,
+            shopifyOrderLineItemId: lineItemId,
+            paymentMethod: siblingOrder.paymentMethod,
+            isOnlineSale: true,
+            // Sipariş seviyesindeki alanlar payload'da gelmiyor; satırlar
+            // orderCreateWebHook'unkiyle aynı olsun diye kopyalanıyor.
+            shopifyCustomer: siblingOrder.shopifyCustomer,
+            ...(siblingOrder.shopifyOrderNumber && {
+              shopifyOrderNumber: siblingOrder.shopifyOrderNumber,
+            }),
+            ...(siblingOrder.isShopifyPickUp && { isShopifyPickUp: true }),
+            ...(foundMenuItem?.isPreOrder && { isPreOrder: true }),
+            ...(siblingOrder.shopifyShippingAddress && {
+              shopifyShippingAddress: siblingOrder.shopifyShippingAddress,
+            }),
+            ...(siblingOrder.shopifyBillingAddress && {
+              shopifyBillingAddress: siblingOrder.shopifyBillingAddress,
+            }),
+            ...(siblingOrder.taxNumberCompanyName && {
+              taxNumberCompanyName: siblingOrder.taxNumberCompanyName,
+            }),
+          };
+
+          const order = await this.orderService.createOrder(
+            constantUser,
+            createOrderObject,
+          );
+          const orderId = order?._id;
+          if (orderId) {
+            createdOrders.push({ order: orderId, paidQuantity: quantity });
+            addedAmount += unitPrice * quantity;
+          }
+        } catch (itemError) {
+          this.logError('Error processing order-edit addition', itemError);
+        }
+      }
+
+      // Mevcut tahsilata ekle.
+      if (createdOrders.length > 0) {
+        const collection = await this.orderService.addOrdersToShopifyCollection(
+          shopifyOrderId,
+          createdOrders,
+          addedAmount,
+        );
+        collectionId = collection?._id ?? null;
+      }
+    }
+
+    return { createdOrders, addedAmount, collectionId };
+  }
+
   async orderEditWebHook(data?: any) {
     const startTime = Date.now();
     let webhookLog: any = null;
@@ -3676,146 +3931,20 @@ export class ShopifyService {
         }, additions: ${additions.length}, removals: ${removals.length}`,
       );
 
-      const createdOrders: Array<{ order: number; paidQuantity: number }> = [];
+      let createdOrders: Array<{ order: number; paidQuantity: number }> = [];
       let addedAmount = 0;
       let collectionId: number | null = null;
 
       // Ürün çıkarma order-cancel-webhook tarafından işleniyor, burada sadece eklemeler.
       if (shopifyOrderId && additions.length > 0) {
-        const constantUser = await this.userService.findByIdWithoutPopulate(
-          'dv',
-        );
-        if (!constantUser) {
-          throw new HttpException(
-            'Constant user not found',
-            HttpStatus.BAD_REQUEST,
-          );
-        }
-
-        // Müşteri/adres bilgisi payload'da yok; aynı siparişin mevcut satırından alıyoruz.
-        const siblingOrder =
-          await this.orderService.findShopifyOrderWithCustomer(shopifyOrderId);
-
-        if (!siblingOrder?.shopifyCustomer) {
-          this.logger.warn(
-            `No existing order row with shopifyCustomer for shopifyOrderId ${shopifyOrderId}, skipping additions`,
-          );
-        } else {
-          const lineItemNodes = await this.getLineItemsForOrder(shopifyOrderId);
-          const lineItemsById = new Map<string, any>(
-            lineItemNodes.map((node: any) => [
-              node?.id?.split('/').pop(),
-              node,
-            ]),
-          );
-
-          for (const addition of additions) {
-            try {
-              const lineItemId = addition?.id?.toString();
-              if (!lineItemId) {
-                continue;
-              }
-
-              const node = lineItemsById.get(lineItemId);
-              if (!node) {
-                this.logger.warn(
-                  `Line item ${lineItemId} not found on Shopify order ${shopifyOrderId}`,
-                );
-                continue;
-              }
-
-              // Mükerrer webhook koruması.
-              const existing =
-                await this.orderService.findByShopifyOrderLineItemId(
-                  lineItemId,
-                );
-              if (existing) {
-                this.logger.log(
-                  `Order already exists for shopify line item id: ${lineItemId}, skipping to next item.`,
-                );
-                continue;
-              }
-
-              const productId = node?.product?.legacyResourceId?.toString();
-              const foundMenuItem = productId
-                ? await this.menuService.findByShopifyId(productId)
-                : null;
-              if (!foundMenuItem?.matchedProduct) {
-                this.logger.log(
-                  `Menu item not found for productId: ${productId}`,
-                );
-                continue;
-              }
-
-              const unitPrice = parseFloat(
-                node?.originalUnitPriceSet?.shopMoney?.amount ?? '0',
-              );
-              const quantity = addition?.delta ?? node?.quantity ?? 1;
-
-              const createOrderObject: CreateOrderDto = {
-                item: foundMenuItem._id,
-                quantity,
-                note: '',
-                discount: undefined,
-                discountNote: '',
-                isOnlinePrice: false,
-                location: 4,
-                unitPrice,
-                paidQuantity: quantity,
-                status: OrderStatus.AUTOSERVED,
-                stockLocation: 6,
-                createdAt: new Date(),
-                tableDate: new Date(),
-                createdBy: constantUser?._id,
-                stockNote: StockHistoryStatusEnum.SHOPIFYORDERCREATE,
-                shopifyOrderId,
-                shopifyOrderLineItemId: lineItemId,
-                paymentMethod: siblingOrder.paymentMethod,
-                isOnlineSale: true,
-                // Sipariş seviyesindeki alanlar payload'da gelmiyor; satırlar
-                // orderCreateWebHook'unkiyle aynı olsun diye kopyalanıyor.
-                shopifyCustomer: siblingOrder.shopifyCustomer,
-                ...(siblingOrder.shopifyOrderNumber && {
-                  shopifyOrderNumber: siblingOrder.shopifyOrderNumber,
-                }),
-                ...(siblingOrder.isShopifyPickUp && { isShopifyPickUp: true }),
-                ...(foundMenuItem?.isPreOrder && { isPreOrder: true }),
-                ...(siblingOrder.shopifyShippingAddress && {
-                  shopifyShippingAddress: siblingOrder.shopifyShippingAddress,
-                }),
-                ...(siblingOrder.shopifyBillingAddress && {
-                  shopifyBillingAddress: siblingOrder.shopifyBillingAddress,
-                }),
-                ...(siblingOrder.taxNumberCompanyName && {
-                  taxNumberCompanyName: siblingOrder.taxNumberCompanyName,
-                }),
-              };
-
-              const order = await this.orderService.createOrder(
-                constantUser,
-                createOrderObject,
-              );
-              const orderId = order?._id;
-              if (orderId) {
-                createdOrders.push({ order: orderId, paidQuantity: quantity });
-                addedAmount += unitPrice * quantity;
-              }
-            } catch (itemError) {
-              this.logError('Error processing order-edit addition', itemError);
-            }
-          }
-
-          // Mevcut tahsilata ekle — yeni collection açılmıyor.
-          if (createdOrders.length > 0) {
-            const collection =
-              await this.orderService.addOrdersToShopifyCollection(
-                shopifyOrderId,
-                createdOrders,
-                addedAmount,
-              );
-            collectionId = collection?._id ?? null;
-          }
-        }
+        ({ createdOrders, addedAmount, collectionId } =
+          await this.addShopifyLineItems(
+            shopifyOrderId,
+            additions.map((addition: any) => ({
+              lineItemId: addition?.id?.toString(),
+              quantity: addition?.delta,
+            })),
+          ));
       }
 
       const orderIds = createdOrders.map((createdOrder) => createdOrder.order);
