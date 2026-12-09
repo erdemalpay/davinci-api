@@ -4,6 +4,7 @@ import { createAutoIncrementConfig } from 'src/lib/autoIncrement';
 import { BackInStockModule } from '../back-in-stock/back-in-stock.module';
 import { Gameplay, GameplaySchema } from '../gameplay/gameplay.schema';
 import { RedisModule } from '../redis/redis.module';
+import { User, UserSchema } from '../user/user.schema';
 import { WebSocketModule } from '../websocket/websocket.module';
 import { BggGameSchema } from './bgg-game.schema';
 import { GameController } from './game.controller';
@@ -16,6 +17,7 @@ const mongooseModule = MongooseModule.forFeatureAsync([
   createAutoIncrementConfig(Gameplay.name, GameplaySchema),
   { name: 'BggGame', useFactory: () => BggGameSchema },
   { name: RequestedGame.name, useFactory: () => RequestedGameSchema },
+  { name: User.name, useFactory: () => UserSchema },
 ]);
 
 @Module({
