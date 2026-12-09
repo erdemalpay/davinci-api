@@ -23,6 +23,9 @@ import {
  * used in the frontend's category filter options. */
 export const DAVINCI_GAME_CATEGORY_FILTER_VALUE = 'davinci-games';
 
+/** Same as above for items where `isNeotroyGame` is true. */
+export const NEOTROY_GAME_CATEGORY_FILTER_VALUE = 'neotroy-games';
+
 export class OrderCollectionItemDto {
   @IsNumber()
   order: number;
