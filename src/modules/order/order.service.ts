@@ -1932,6 +1932,17 @@ export class OrderService {
 
   async updateOrder(user: User, id: number, updates: UpdateQuery<Order>) {
     const oldOrder = await this.orderModel.findById(id).populate('item');
+    // Shopify satırı burada iptal edilirse tahsilat düşmüyor; Shopify'dan
+    // düzenlenip panelden senkronlanmalı.
+    if (
+      updates?.status === OrderStatus.CANCELLED &&
+      oldOrder?.shopifyOrderLineItemId
+    ) {
+      throw new HttpException(
+        'Shopify orders must be cancelled from Shopify',
+        HttpStatus.BAD_REQUEST,
+      );
+    }
     // adding activities
     if (updates?.status) {
       if (updates?.status === OrderStatus.READYTOSERVE && !updates?.quantity) {
@@ -4747,7 +4758,31 @@ export class OrderService {
     });
 
     if (!collection) {
-      throw new HttpException('Collection not found', HttpStatus.NOT_FOUND);
+      // İptal ve ekleme webhook'ları yarışırsa son eski satırın iptali
+      // collection'ı kapatır; eklenen satırlar için kapanandan yenisi açılır.
+      const cancelledCollection = await this.collectionModel
+        .findOne({
+          shopifyId: shopifyOrderId,
+          status: OrderCollectionStatus.CANCELLED,
+        })
+        .sort({ _id: -1 });
+
+      if (!cancelledCollection) {
+        throw new HttpException('Collection not found', HttpStatus.NOT_FOUND);
+      }
+
+      const newCollection = await this.collectionModel.create({
+        ...cancelledCollection.toObject(),
+        _id: undefined,
+        status: OrderCollectionStatus.PAID,
+        orders: newOrders,
+        amount: amountDelta,
+        cancelledAt: undefined,
+        cancelledBy: undefined,
+      });
+
+      this.websocketGateway.emitCollectionChanged(newCollection);
+      return newCollection;
     }
 
     const updatedCollection = await this.collectionModel.findByIdAndUpdate(
@@ -6556,6 +6591,19 @@ export class OrderService {
     return this.orderModel
       .find({ shopifyOrderLineItemId: { $in: shopifyOrderLineItemIds } })
       .populate('item')
+      .exec();
+  }
+
+  findByShopifyOrderId(shopifyOrderId: string) {
+    return this.orderModel.find({ shopifyOrderId }).exec();
+  }
+
+  findActiveShopifyCollections(shopifyOrderId: string) {
+    return this.collectionModel
+      .find({
+        shopifyId: shopifyOrderId,
+        status: { $ne: OrderCollectionStatus.CANCELLED },
+      })
       .exec();
   }
 

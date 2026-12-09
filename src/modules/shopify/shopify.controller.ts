@@ -1,4 +1,4 @@
-import { Body, Controller, Delete, Get, Logger, Param, Patch, Post, Query } from '@nestjs/common';
+import { Body, Controller, Delete, Get, Logger, Param, Patch, Post, Query, UseInterceptors } from '@nestjs/common';
 import { EventEmitter2 } from '@nestjs/event-emitter';
 import {
   SHOPIFY_ORDER_CREATED,
@@ -7,6 +7,11 @@ import {
   ShopifyWebhookEvent,
 } from '../loyalty/loyalty.events';
 import { Public } from '../auth/public.decorator';
+import { LockInterceptor } from '../lock/lock.interceptor';
+import { RaceConditionLockDecorator } from '../lock/race-condition-lock.decorator';
+import { RedisKeys } from '../redis/redis.dto';
+import { ReqUser } from '../user/user.decorator';
+import { User } from '../user/user.schema';
 import { CreateAutomaticBxgyDiscountDto, CreateAutomaticOrderDiscountDto, CreateAutomaticProductDiscountDto, CreateBxgyDiscountDto, CreateFreeShippingDiscountDto, CreateOrderDiscountDto, CreateProductDiscountDto, UpdateAutomaticBxgyDiscountDto, UpdateAutomaticOrderDiscountDto, UpdateAutomaticProductDiscountDto, UpdateBxgyDiscountDto, UpdateFreeShippingDiscountDto, UpdateOrderDiscountDto, UpdateProductDiscountDto } from './shopify.dto';
 import { SHOPIFY_REQUESTED_ORDER_EDIT_CREATED } from './shopify-requested-edit.events';
 import { ShopifyWebhook } from './shopify-webhook.guard';
@@ -187,6 +192,16 @@ export class ShopifyController {
       );
     });
     return { received: true };
+  }
+
+  @Post('/orders/:id/sync')
+  @UseInterceptors(LockInterceptor)
+  @RaceConditionLockDecorator({
+    key: (req) => `${RedisKeys.OrderLock}:shopify:${req.params.id}`,
+    ttlSeconds: 10,
+  })
+  syncOrder(@ReqUser() user: User, @Param('id') id: string) {
+    return this.shopifyService.syncShopifyOrder(user, id);
   }
 
   // Answered right away; StorefrontOrdersService handles it in the background.
