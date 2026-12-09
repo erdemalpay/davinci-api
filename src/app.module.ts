@@ -23,6 +23,7 @@ import { CustomerPopupModule } from './modules/customer-popup/customer-popup.mod
 import { EventCalendarModule } from './modules/event-calendar/event-calendar.module';
 import { GroupEventModule } from './modules/group-event/group-event.module';
 import { EventQrModule } from './modules/event-qr/event-qr.module';
+import { AssistantModule } from './modules/assistant/assistant.module';
 import { EducationModule } from './modules/education/education.module';
 import { EventSurveyModule } from './modules/event-survey/event-survey.module';
 import { ExpirationModule } from './modules/expiration/expiration.module';
@@ -121,6 +122,7 @@ const modules = [
   CheckoutModule,
   CustomerPopupModule,
   EventQrModule,
+  AssistantModule,
   EventCalendarModule,
   GroupEventModule,
   MonthlyActivityModule,
