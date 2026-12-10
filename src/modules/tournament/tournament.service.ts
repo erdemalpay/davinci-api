@@ -10,6 +10,7 @@ import { Model, UpdateQuery } from 'mongoose';
 import * as QRCode from 'qrcode';
 import { isMongoDuplicateKey } from 'src/utils/mongoErrors';
 import { generateUniqueSlug } from 'src/utils/uniqueSlug';
+import { normalizePhone } from '../storefront-account/storefront-account.service';
 import { AppWebSocketGateway } from '../websocket/websocket.gateway';
 import {
   RegistrationMailKind,
@@ -324,10 +325,14 @@ export class TournamentService {
     tournament: Tournament,
     dto: RegisterTournamentDto,
   ) {
+    // Tek biçimde (+90...) saklanır: farklı yazılan aynı numara ikinci kez kaydolamaz
+    const phone = normalizePhone(dto.phone);
+    if (!phone)
+      throw new BadRequestException('Geçerli bir telefon numarası girin');
     try {
       return await this.registrationModel.create({
         ...dto,
-        phone: dto.phone.replace(/\s/g, ''),
+        phone,
         email: dto.email.toLowerCase(),
         tournamentId: tournament._id,
         checkInCode: randomBytes(8).toString('hex'),
