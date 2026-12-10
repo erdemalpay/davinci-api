@@ -35,6 +35,8 @@ export class CafeActivityDto {
   complimentary?: string;
   contact: string;
   isCompleted?: boolean;
+  isCancelled?: boolean;
+  cancelNote?: string;
 }
 
 export enum VisitTypes {

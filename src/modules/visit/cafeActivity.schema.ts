@@ -23,6 +23,12 @@ export class CafeActivity extends Document {
   @Prop({ required: true, type: Boolean, default: false })
   isCompleted: boolean;
 
+  @Prop({ required: true, type: Boolean, default: false })
+  isCancelled: boolean;
+
+  @Prop({ required: false, type: String })
+  cancelNote: string;
+
   @Prop({ required: false, type: String })
   price: number;
 
