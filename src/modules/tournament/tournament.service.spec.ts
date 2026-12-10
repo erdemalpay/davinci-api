@@ -110,7 +110,7 @@ const createService = ({
 };
 
 describe('TournamentService.register', () => {
-  it('telefondaki boşlukları temizler, e-postayı küçültür', async () => {
+  it('telefonu +90 biçimine çevirir, e-postayı küçültür', async () => {
     const { service, registrationModel } = createService();
     await service.register('catan', {
       fullName: 'Ali',
@@ -119,12 +119,42 @@ describe('TournamentService.register', () => {
     });
     expect(registrationModel.create).toHaveBeenCalledWith(
       expect.objectContaining({
-        phone: '05550000000',
+        phone: '+905550000000',
         email: 'ali@mail.com',
         tournamentId: 1,
         checkInCode: expect.stringMatching(/^[0-9a-f]{16}$/),
       }),
     );
+  });
+
+  // Aynı numara farklı yazılınca ikinci kayıt açılmasın
+  it.each([
+    '05550000000',
+    '5550000000',
+    '+90 555 000 00 00',
+    '(0555) 000-00-00',
+  ])('%s yazımını aynı numara sayar', async (phone) => {
+    const { service, registrationModel } = createService();
+    await service.register('catan', {
+      fullName: 'Ali',
+      phone,
+      email: 'ali@mail.com',
+    });
+    expect(registrationModel.create).toHaveBeenCalledWith(
+      expect.objectContaining({ phone: '+905550000000' }),
+    );
+  });
+
+  it('geçersiz numarayı kaydetmeden reddeder', async () => {
+    const { service, registrationModel } = createService();
+    await expect(
+      service.register('catan', {
+        fullName: 'Ali',
+        phone: '0555 000',
+        email: 'ali@mail.com',
+      }),
+    ).rejects.toThrow('Geçerli bir telefon numarası girin');
+    expect(registrationModel.create).not.toHaveBeenCalled();
   });
 
   it('kayıt oluşunca turnuva ve kayıtla birlikte mail gönderir', async () => {
@@ -183,7 +213,7 @@ describe('TournamentService.register', () => {
     await expect(
       service.register('catan', {
         fullName: 'Ali',
-        phone: '1',
+        phone: '05550000000',
         email: 'ali@mail.com',
       }),
     ).resolves.toEqual({ _id: 5, checkInCode: expect.any(String) });
@@ -208,7 +238,7 @@ describe('TournamentService.register', () => {
     await expect(
       service.register('catan', {
         fullName: 'Ali',
-        phone: '1',
+        phone: '05550000000',
         email: 'ali@mail.com',
       }),
     ).rejects.toThrow('Bu telefon numarasıyla zaten başvuru yapılmış');
@@ -226,7 +256,7 @@ describe('TournamentService.register', () => {
       Array.from({ length: n }, (_, i) =>
         service.register('catan', {
           fullName: `Oyuncu ${i}`,
-          phone: `${i}`,
+          phone: `0555${String(i).padStart(7, '0')}`,
           email: `o${i}@mail.com`,
         }),
       ),
@@ -281,7 +311,7 @@ describe('TournamentService.register', () => {
     await expect(
       service.register('catan', {
         fullName: 'Can',
-        phone: '1',
+        phone: '05550000000',
         email: 'c@mail.com',
       }),
     ).resolves.toEqual({
@@ -308,7 +338,7 @@ describe('TournamentService.register', () => {
     await expect(
       service.register('catan', {
         fullName: 'Ece',
-        phone: '2',
+        phone: '05550000000',
         email: 'e@mail.com',
       }),
     ).resolves.toEqual({
@@ -325,7 +355,7 @@ describe('TournamentService.register', () => {
     await expect(
       service.register('catan', {
         fullName: 'Ali',
-        phone: '1',
+        phone: '05550000000',
         email: 'a@mail.com',
       }),
     ).rejects.toThrow('Bu telefon numarasıyla zaten başvuru yapılmış');
