@@ -162,11 +162,31 @@ export class TournamentService {
 
   // ─── Turnuva ─────────────────────────────────────────────────────────────────
 
-  findAll() {
-    return this.tournamentModel
+  // Her turnuvaya başvuru (tüm kayıtlar) ve katılımcı (turnuvaya alınan
+  // herkes) sayısı eklenir.
+  async findAll() {
+    const tournaments = await this.tournamentModel
       .find({ isDeleted: { $ne: true } })
       .sort({ date: -1 })
+      .lean()
       .exec();
+    const ids = tournaments.map((t) => t._id);
+    const countBy = async (model: Model<any>) => {
+      const rows: { _id: number; count: number }[] = await model.aggregate([
+        { $match: { tournamentId: { $in: ids } } },
+        { $group: { _id: '$tournamentId', count: { $sum: 1 } } },
+      ]);
+      return new Map(rows.map((r) => [r._id, r.count]));
+    };
+    const [registrations, participants] = await Promise.all([
+      countBy(this.registrationModel),
+      countBy(this.participantModel),
+    ]);
+    return tournaments.map((t) => ({
+      ...t,
+      registrationCount: registrations.get(t._id) ?? 0,
+      participantCount: participants.get(t._id) ?? 0,
+    }));
   }
 
   async create(dto: CreateTournamentDto) {
