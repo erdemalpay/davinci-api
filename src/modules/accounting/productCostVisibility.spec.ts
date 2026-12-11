@@ -18,15 +18,16 @@ describe('productCostVisibility', () => {
     { _id: 'azul', name: 'Azul', unitPrice: 700 },
   ];
 
-  it('keeps unit prices for managers only', () => {
-    expect(canSeeProductCosts(userWithRole(RoleEnum.MANAGER))).toBe(true);
-    expect(hideProductCosts(products, userWithRole(RoleEnum.MANAGER))).toBe(
-      products,
-    );
+  it('keeps unit prices for managers and the bar chef only', () => {
+    for (const role of [RoleEnum.MANAGER, RoleEnum.BARCHEF]) {
+      expect(canSeeProductCosts(userWithRole(role))).toBe(true);
+      expect(hideProductCosts(products, userWithRole(role))).toBe(products);
+    }
     for (const role of [
       RoleEnum.GAMEMANAGER,
       RoleEnum.OPERATIONSASISTANT,
-      RoleEnum.BARCHEF,
+      RoleEnum.BARISTA,
+      RoleEnum.COUNTER,
     ]) {
       expect(canSeeProductCosts(userWithRole(role))).toBe(false);
     }
@@ -71,9 +72,11 @@ describe('expense and payment visibility for non-managers', () => {
     role: { _id: RoleEnum.GAMEMASTER },
   } as unknown as User;
 
-  it('keeps every record for managers', () => {
-    expect(onlyCashFor(records, userWithRole(RoleEnum.MANAGER))).toBe(records);
-    expect(expenseVisibilityMatch(userWithRole(RoleEnum.MANAGER))).toEqual({});
+  it('keeps every record for managers and the bar chef', () => {
+    for (const role of [RoleEnum.MANAGER, RoleEnum.BARCHEF]) {
+      expect(onlyCashFor(records, userWithRole(role))).toBe(records);
+      expect(expenseVisibilityMatch(userWithRole(role))).toEqual({});
+    }
   });
 
   it("keeps cash records and the user's own entries for other roles", () => {
