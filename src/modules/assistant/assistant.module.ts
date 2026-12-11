@@ -1,6 +1,7 @@
 import { forwardRef, Module } from '@nestjs/common';
 import { MongooseModule } from '@nestjs/mongoose';
 import { createAutoIncrementConfig } from 'src/lib/autoIncrement';
+import { ButtonCallModule } from '../buttonCall/buttonCall.module';
 import { CustomerPopupModule } from '../customer-popup/customer-popup.module';
 import { GameModule } from '../game/game.module';
 import { MenuModule } from '../menu/menu.module';
@@ -28,6 +29,7 @@ const mongooseModule = MongooseModule.forFeatureAsync([
     forwardRef(() => MenuModule),
     PanelControlModule,
     forwardRef(() => ShopifyModule),
+    ButtonCallModule,
   ],
   controllers: [AssistantController],
   providers: [

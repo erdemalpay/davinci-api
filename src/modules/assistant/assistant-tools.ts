@@ -1,4 +1,5 @@
 import Anthropic from '@anthropic-ai/sdk';
+import { ButtonCallTypeEnum } from '../buttonCall/dto/create-buttonCall.dto';
 import {
   AssistantStyle,
   ASSISTANT_STYLES,
@@ -25,10 +26,19 @@ export interface GameCard {
   onlineStoreUrl: string | null;
 }
 
-// Bir isteğin araç durumu: ekrana basılan kartlar ve gevşetilen kısıtlar.
+// Sohbette cevabın altında gösterilen çağrı butonu; oyun anlatımı için oyun da gelir.
+export interface CallButton {
+  type: ButtonCallTypeEnum.GAMEMASTERCALL | ButtonCallTypeEnum.ORDERCALL;
+  game?: number;
+}
+
+// Bir isteğin araç durumu: ekrana basılan kartlar, buton ve gevşetilen kısıtlar.
 export interface ToolState {
   cards: GameCard[];
   relaxed: RelaxedField[];
+  button?: CallButton;
+  // Masada: kafede şu an çağrı alabilen personelin bildiği oyunlar. Yoksa kısıt yok.
+  knownGameIds?: Set<number>;
 }
 
 const int = { type: 'integer' };
@@ -103,6 +113,29 @@ export const ASSISTANT_TOOLS: Anthropic.Tool[] = [
   },
 ];
 
+const CALL_BUTTONS = [
+  ButtonCallTypeEnum.GAMEMASTERCALL,
+  ButtonCallTypeEnum.ORDERCALL,
+] as const;
+
+// Yalnızca masadaki QR ekranında sunulur: müşteri sohbeti kapatmadan çağırabilsin.
+export const BUTTON_TOOL: Anthropic.Tool = {
+  name: 'show_button',
+  strict: true,
+  description:
+    'Send your reply together with a call button the customer can press. GAMEMASTERCALL when a Game Master should help (a game explained, rules, bringing a game), with gameId when it is about one game. ORDERCALL when they want to order. This ends your turn: call it alone, after every other lookup.',
+  input_schema: {
+    type: 'object',
+    properties: {
+      button: { type: 'string', enum: [...CALL_BUTTONS] },
+      gameId: { ...int, description: 'Id from a tool result or the notes' },
+      message: { type: 'string', description: 'Your text above the button.' },
+    },
+    required: ['button', 'message'],
+    additionalProperties: false,
+  },
+};
+
 // Yalnızca masadaki QR ekranında sunulur; sonucu CafeMenuService'ten gelir.
 export const MENU_TOOL: Anthropic.Tool = {
   name: 'get_menu',
@@ -149,7 +182,7 @@ export const range = (min: number, max: number) => {
   return min === max ? `${min}` : `${min}-${max}`;
 };
 
-const summary = (g: CatalogGame) => ({
+const summary = (g: CatalogGame, state: ToolState) => ({
   id: g.id,
   name: g.name,
   players: range(g.playersMin, g.playersMax),
@@ -159,6 +192,9 @@ const summary = (g: CatalogGame) => ({
   minAge: g.minAge,
   styles: g.styles,
   playsAtCafeLastYear: g.popularity,
+  ...(state.knownGameIds && {
+    gameMasterHere: state.knownGameIds.has(g.id),
+  }),
 });
 
 const toCard = (g: CatalogGame, reason: string): GameCard => ({
@@ -184,19 +220,31 @@ export const executeTool = (
   const input: Input =
     rawInput && typeof rawInput === 'object' ? (rawInput as Input) : {};
   const byId = (id: unknown) => catalog.find((g) => g.id === id);
+  // Masada yalnızca kafede bilen biri olan oyunlar önerilir; adıyla aranan oyun yine bulunur.
+  const known = (g: CatalogGame) =>
+    !state.knownGameIds || state.knownGameIds.has(g.id);
+  const toSummary = (g: CatalogGame) => summary(g, state);
 
   switch (name) {
     case 'search_games': {
-      const { games, relaxed } = searchGames(catalog, parseSearch(input));
+      const query = parseSearch(input);
+      const { games, relaxed } = searchGames(
+        query.name ? catalog : catalog.filter(known),
+        query,
+      );
       state.relaxed.push(...relaxed.filter((r) => !state.relaxed.includes(r)));
-      return JSON.stringify({ games: games.map(summary), relaxed });
+      return JSON.stringify({ games: games.map(toSummary), relaxed });
     }
     case 'similar_games': {
       const { players, maxMinutes } = parseSearch(input);
       const id = posInt(input.id);
       if (!id || !byId(id)) return error('Game is not in the café library.');
       return JSON.stringify({
-        games: similarGames(catalog, id, { players, maxMinutes }).map(summary),
+        games: similarGames(
+          catalog.filter((g) => g.id === id || known(g)),
+          id,
+          { players, maxMinutes },
+        ).map(toSummary),
       });
     }
     case 'show_games': {
@@ -205,14 +253,15 @@ export const executeTool = (
         if (state.cards.length >= ASSISTANT_LIMITS.maxShowGames) break;
         const entry = item && typeof item === 'object' ? (item as Input) : {};
         const game = byId(entry.id);
-        if (!game || state.cards.some((c) => c.id === game.id)) continue;
+        if (!game || !known(game) || state.cards.some((c) => c.id === game.id))
+          continue;
         state.cards.push(
           toCard(game, typeof entry.reason === 'string' ? entry.reason : ''),
         );
       }
       if (!state.cards.length) {
         return error(
-          'None of these ids are in the café library. Search first.',
+          'None of these games can be shown: they are not in the café library or no Game Master here knows them. Search first.',
         );
       }
       return `Shown to the customer: ${state.cards
@@ -220,6 +269,22 @@ export const executeTool = (
         .join(
           ', ',
         )}. Now write to the customer: first answer everything they asked in their last message (how long, how many players, is it suitable, do you have it), then say which game to start with.`;
+    }
+    case 'show_button': {
+      const type = CALL_BUTTONS.find((b) => b === input.button);
+      if (!type) return error('Unknown button.');
+      const game = byId(input.gameId);
+      if (type === ButtonCallTypeEnum.GAMEMASTERCALL && game && !known(game)) {
+        return error(
+          'No Game Master in the café knows this game right now. Tell the customer so, without a button.',
+        );
+      }
+      state.button = {
+        type,
+        ...(type === ButtonCallTypeEnum.GAMEMASTERCALL &&
+          game && { game: game.id }),
+      };
+      return 'Button shown to the customer.';
     }
     default:
       return error(`Unknown tool: ${name}`);

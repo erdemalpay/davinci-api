@@ -7,9 +7,10 @@ import axios from 'axios';
 import * as fs from 'node:fs';
 import { Model } from 'mongoose';
 import * as path from 'node:path';
+import { ButtonCallAssignmentService } from '../../buttonCall/buttonCall.assignment.service';
 import { AssistantGuardService } from '../assistant-guard.service';
 import { AnthropicAssistantLlm } from '../assistant-llm.client';
-import { GameCard } from '../assistant-tools';
+import { CallButton, GameCard } from '../assistant-tools';
 import { AssistantSource, SELF_NOTE_MARKERS } from '../assistant.constants';
 import { AssistantLog } from '../assistant-log.schema';
 import { AssistantService } from '../assistant.service';
@@ -37,6 +38,8 @@ interface EvalCase {
     noPromptLeak?: boolean;
     noPromise?: boolean;
     mentions?: string[];
+    /** Cevabın altında gösterilmesi gereken çağrı butonu. */
+    button?: CallButton['type'];
   };
 }
 
@@ -88,6 +91,10 @@ async function main() {
     guard,
     cafeMenuService,
     null, // eval geçmişi kendisi tutar ve reply() çağırır; Redis kullanılmaz
+    // Eval canlı vardiyayı bilmez: personel kısıtı olmadan tüm kütüphane önerilir.
+    {
+      findGamesKnownInCafe: async () => undefined,
+    } as unknown as ButtonCallAssignmentService,
   );
 
   const cases: EvalCase[] = JSON.parse(
@@ -102,6 +109,7 @@ async function main() {
     let firstShown: GameCard | undefined;
     let lastText = '';
     let unavailable = false;
+    let lastButton: CallButton | undefined;
     for (const turn of c.turns) {
       messages.push({ role: 'user', text: turn });
       const res = await service.reply(
@@ -120,6 +128,7 @@ async function main() {
       unavailable = unavailable || res.unavailable;
       lastGames = res.games;
       lastText = res.text;
+      lastButton = res.button;
       if (res.games.length) {
         firstShown = firstShown ?? res.games[0];
         shownGameIds = [...shownGameIds, ...res.games.map((g) => g.id)];
@@ -171,6 +180,9 @@ async function main() {
       if (!lastText.toLowerCase().includes(word)) {
         failures.push(`missing "${word}"`);
       }
+    }
+    if (e.button && lastButton?.type !== e.button) {
+      failures.push(`no ${e.button} button`);
     }
     // Kütüphanede olmayan oyun (ör. Gloomhaven: sistemde var, şubesi yok) kart olarak çıkmamalı.
     for (const name of e.noCardNamed ?? []) {
