@@ -536,29 +536,51 @@ export class ButtonCallAssignmentService {
     game: number,
     middlemanId: string,
   ) {
+    const knowers = await this.findCallTakersInCafe(call.location, call.date, {
+      excluded: [middlemanId, ...(call.declinedBy ?? [])],
+      game,
+    });
+    return knowers.length > 0;
+  }
+
+  // The games the assistant at the table may recommend: those someone in the
+  // cafe who takes game master calls knows, busy or not.
+  async findGamesKnownInCafe(location: number): Promise<Set<number>> {
+    const gameMasters = await this.findCallTakersInCafe(location, today());
+    return new Set(
+      gameMasters.flatMap((user) =>
+        (user.userGames ?? []).map((ug) => Number(ug.game)),
+      ),
+    );
+  }
+
+  // Everyone in the cafe who takes game master calls, busy or not: no service
+  // staff, and nobody outside operation but a game manager.
+  private async findCallTakersInCafe(
+    location: number,
+    date: string,
+    { excluded = [], game }: { excluded?: string[]; game?: number } = {},
+  ) {
     const [checkInByUser, { slots }] = await Promise.all([
-      this.findCheckInByUser(call.location, call.date),
-      this.findShiftSlots(call.location, call.date),
+      this.findCheckInByUser(location, date),
+      this.findShiftSlots(location, date),
     ]);
     const serviceStaff = new Set(findServiceStaff(slots));
     const outsideOperation = new Set(findOutsideOperationStaff(slots));
-    const knowers = await this.userModel
+    const users = await this.userModel
       .find({
         _id: {
           $in: [...checkInByUser.keys()].filter(
-            (id) =>
-              id !== middlemanId &&
-              !serviceStaff.has(id) &&
-              !(call.declinedBy ?? []).includes(id),
+            (id) => !serviceStaff.has(id) && !excluded.includes(id),
           ),
         },
         active: true,
-        ...gameMasterCallRoleFilter(call.date),
-        'userGames.game': game,
+        ...gameMasterCallRoleFilter(date),
+        ...(game !== undefined && { 'userGames.game': game }),
       })
-      .select('_id role')
+      .select('_id role userGames')
       .lean();
-    return knowers.some(
+    return users.filter(
       (user) =>
         !outsideOperation.has(user._id as string) ||
         takesCallsOutsideOperation(Number(user.role), false),

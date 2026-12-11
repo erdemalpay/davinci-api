@@ -153,6 +153,21 @@ describe('ButtonCallAssignmentService.findCandidates', () => {
     expect(candidates).toEqual([]);
   });
 
+  it('gives the assistant the games known in the cafe, busy or not, outside operation left out', async () => {
+    const { service } = build({
+      visits: [visit('ali'), visit('ayse'), visit('kemal')],
+      users: [gm('ali', [1, 2]), gm('ayse', [2, 3]), gm('kemal', [9])],
+      explaining: [{ user: 'ayse' }],
+      shift: {
+        shifts: [{ shift: '10:00', outsideOperationUsers: ['kemal'] }],
+      },
+    });
+
+    const games = await service.findGamesKnownInCafe(location);
+
+    expect([...games].sort()).toEqual([1, 2, 3]);
+  });
+
   it('treats service staff and outside operation as set for the whole day', async () => {
     // Ceren (service staff) and Kemal (outside operation) are marked on the
     // 10:00 slot; both roles hold for the whole day, whatever the hour.

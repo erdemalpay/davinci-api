@@ -7,7 +7,7 @@ import {
   Matches,
   MaxLength,
 } from 'class-validator';
-import { GameCard } from './assistant-tools';
+import { CallButton, GameCard } from './assistant-tools';
 import {
   AssistantLanguage,
   AssistantSource,
@@ -67,5 +67,6 @@ export interface Conversation {
 export interface ChatResponse {
   text: string;
   games: GameCard[];
+  button?: CallButton;
   unavailable: boolean;
 }

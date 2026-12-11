@@ -80,6 +80,64 @@ describe('executeTool', () => {
     expect(state.relaxed).toContain('maxMinutes');
   });
 
+  it('at the table searches only games a Game Master in the cafe knows, except by name', () => {
+    const state: ToolState = { ...newState(), knownGameIds: new Set([13]) };
+    const ids = (result: string) =>
+      JSON.parse(result).games.map((g: { id: number }) => g.id);
+
+    expect(ids(executeTool('search_games', {}, catalog, state))).toEqual([13]);
+    const byName = JSON.parse(
+      executeTool('search_games', { name: 'Codenames' }, catalog, state),
+    );
+    expect(byName.games).toEqual([
+      expect.objectContaining({ id: 178900, gameMasterHere: false }),
+    ]);
+    expect(
+      ids(executeTool('similar_games', { id: 178900 }, catalog, state)),
+    ).toEqual([13]);
+    executeTool(
+      'show_games',
+      {
+        games: [
+          { id: 178900, reason: 'x' },
+          { id: 13, reason: 'y' },
+        ],
+      },
+      catalog,
+      state,
+    );
+    expect(state.cards.map((c) => c.id)).toEqual([13]);
+  });
+
+  it('show_button gives a Game Master button only for a game someone here knows', () => {
+    const state: ToolState = { ...newState(), knownGameIds: new Set([13]) };
+
+    const unknown = executeTool(
+      'show_button',
+      { button: 'GAMEMASTERCALL', gameId: 178900, message: 'm' },
+      catalog,
+      state,
+    );
+    expect(JSON.parse(unknown).error).toBeDefined();
+    expect(state.button).toBeUndefined();
+
+    executeTool(
+      'show_button',
+      { button: 'GAMEMASTERCALL', gameId: 13, message: 'm' },
+      catalog,
+      state,
+    );
+    expect(state.button).toEqual({ type: 'GAMEMASTERCALL', game: 13 });
+
+    executeTool(
+      'show_button',
+      { button: 'ORDERCALL', gameId: 13, message: 'm' },
+      catalog,
+      state,
+    );
+    expect(state.button).toEqual({ type: 'ORDERCALL' });
+  });
+
   it('rejects unknown tools', () => {
     expect(
       JSON.parse(executeTool('drop_tables', {}, catalog, newState())),
