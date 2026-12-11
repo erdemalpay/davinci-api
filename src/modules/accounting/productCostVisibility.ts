@@ -2,10 +2,13 @@ import { ForbiddenException } from '@nestjs/common';
 import { RoleEnum } from '../user/user.dto';
 import { User } from '../user/user.schema';
 
-// Only managers see what a product costs us (unitPrice); everyone else gets
-// the product list without it, so the cost can't be read from the API
-// response either.
-export const PRODUCT_COST_ROLES: number[] = [RoleEnum.MANAGER];
+// Only managers and the bar chef see what a product costs us (unitPrice);
+// everyone else gets the product list without it, so the cost can't be read
+// from the API response either.
+export const PRODUCT_COST_ROLES: number[] = [
+  RoleEnum.MANAGER,
+  RoleEnum.BARCHEF,
+];
 
 export function canSeeProductCosts(user?: User): boolean {
   const roleId = user?.role?._id;
