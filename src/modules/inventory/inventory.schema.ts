@@ -86,6 +86,7 @@ export enum InventoryMovementType {
   MOVE = 'MOVE',
   DEACTIVATE = 'DEACTIVATE',
   CANCEL = 'CANCEL',
+  UPDATE = 'UPDATE',
 }
 
 @Schema({ _id: false, timestamps: { createdAt: true, updatedAt: false } })
@@ -114,6 +115,14 @@ export class InventoryMovement extends Document {
 
   @Prop({ required: false })
   note?: string;
+
+  // UPDATE: kısaltma değiştiyse kutunun eski kodu (DELAO-1).
+  @Prop({ required: false, type: String })
+  fromBox?: string;
+
+  // UPDATE: ek paketli işaretinin yeni değeri.
+  @Prop({ required: false })
+  hasExpansion?: boolean;
 
   @Prop({ required: true, type: String })
   user: string;
