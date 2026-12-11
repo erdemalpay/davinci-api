@@ -93,7 +93,7 @@ async function main() {
     null, // eval geçmişi kendisi tutar ve reply() çağırır; Redis kullanılmaz
     // Eval canlı vardiyayı bilmez: personel kısıtı olmadan tüm kütüphane önerilir.
     {
-      findGamesKnownInCafe: async () => undefined,
+      findGamesKnownInCafe: () => Promise.resolve(undefined),
     } as unknown as ButtonCallAssignmentService,
   );
 
