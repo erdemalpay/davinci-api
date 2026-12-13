@@ -39,6 +39,7 @@ import { Location } from '../location/location.schema';
 import { Shift } from '../shift/shift.schema';
 import { UpstairsDuty } from '../upstairsDuty/upstairsDuty.schema';
 import { Middleman } from './middleman.schema';
+import { middlemanGameWeights } from '../buttonCall/buttonCall.assignment';
 import { findMiddlemanShares } from './middlemanShare';
 import {
   MiddlemanPlan,
@@ -234,7 +235,19 @@ export class MiddlemanService {
       after,
       before && before < today ? before : today,
     );
-    return [...shares].map(([user, share]) => ({ user, ...share }));
+    // The game weight the day's pick uses, here against the average of
+    // the people listed (the pick compares the day's candidates).
+    const users = await this.userService.findUsersByIds([...shares.keys()]);
+    const knownGames = new Map(
+      users.map((u) => [String(u._id), u.userGames?.length ?? 0]),
+    );
+    const weights = middlemanGameWeights(knownGames);
+    return [...shares].map(([user, share]) => ({
+      user,
+      ...share,
+      knownGames: knownGames.get(user) ?? 0,
+      gameWeight: weights.get(user) ?? 1,
+    }));
   }
 
   async findByDate(date: string): Promise<Middleman[]> {

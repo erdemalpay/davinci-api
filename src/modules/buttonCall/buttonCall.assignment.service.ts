@@ -93,7 +93,8 @@ import { breakStartLockKey, withKeyedLock } from 'src/utils/keyedLock';
 //
 // The day's middleman is planned at the start of the day: of the game
 // masters and game managers working between 14:00 and 22:00, whoever was
-// the middleman on the fewest days this month. From 14:00, while at least
+// the middleman for the smallest share of their time worked lately, those
+// who know many more games than the others spared (pickPlannedMiddleman). From 14:00, while at least
 // two of them are in the cafe, the system makes them the middleman once
 // the waiting calls are assigned; while they aren't there yet or are busy,
 // the first one left free stands in. Someone who takes the role themselves
@@ -913,14 +914,18 @@ export class ButtonCallAssignmentService {
         active: true,
         role: { $in: [RoleEnum.GAMEMASTER, RoleEnum.GAMEMANAGER] },
       })
-      .select('_id')
+      .select('_id userGames.game')
       .lean();
     const candidates = pool
       .map((u) => u._id as string)
       .filter((id) => working(id));
+    const knownGames = new Map(
+      pool.map((u) => [u._id as string, u.userGames?.length ?? 0]),
+    );
     const picked = pickPlannedMiddleman(
       candidates,
       await this.findRecentMiddlemanShares(date),
+      knownGames,
     );
     if (!picked) return undefined;
     await setMiddlemanPlan(this.middlemanPlanModel, {
