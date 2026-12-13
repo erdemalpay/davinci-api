@@ -650,6 +650,7 @@ describe('ButtonCallAssignmentService.decline', () => {
   function build(
     callOverrides: Record<string, unknown> = {},
     isAlreadyBusy = false,
+    othersOnBreak: string[] = [],
   ) {
     const buttonCallModel = {
       findById: jest.fn(() =>
@@ -670,6 +671,7 @@ describe('ButtonCallAssignmentService.decline', () => {
     const breakModel = {
       exists: jest.fn(async () => (isAlreadyBusy ? { _id: 2 } : null)),
       create: jest.fn(async () => ({})),
+      find: jest.fn(() => query(othersOnBreak.map((user) => ({ user })))),
     };
     const websocketGateway = {
       emitButtonCallChanged: jest.fn(),
@@ -779,6 +781,37 @@ describe('ButtonCallAssignmentService.decline', () => {
           }),
         },
       );
+    });
+
+    it('asks before letting the call go when the cafe would be short', async () => {
+      // Nobody else checked in and Ayşe is on a break: too many on a break.
+      const { service, buttonCallModel, breakModel } = build({}, false, [
+        'ayse',
+      ]);
+
+      await expect(
+        service.decline({ _id: 'ali' } as never, 7, {
+          reason: DeclineReasonEnum.BREAK,
+        }),
+      ).rejects.toMatchObject({
+        response: {
+          code: 'BREAK_WARNING_REQUIRED',
+          othersOnBreak: ['ayse'],
+        },
+      });
+      expect(buttonCallModel.findOneAndUpdate).not.toHaveBeenCalled();
+      expect(breakModel.create).not.toHaveBeenCalled();
+    });
+
+    it('lets the call go once the break warning is confirmed', async () => {
+      const { service, breakModel } = build({}, false, ['ayse']);
+
+      await service.decline({ _id: 'ali' } as never, 7, {
+        reason: DeclineReasonEnum.BREAK,
+        breakWarningConfirmed: true,
+      });
+
+      expect(breakModel.create).toHaveBeenCalled();
     });
 
     it('passes on a confirmed break warning', async () => {
