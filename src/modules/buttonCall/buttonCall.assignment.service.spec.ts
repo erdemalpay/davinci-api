@@ -2,7 +2,11 @@ import { RoleEnum } from '../user/user.dto';
 import { cafeHour } from 'src/utils/cafeTime';
 import { hourToSeconds } from './buttonCall.assignment';
 import { ButtonCallAssignmentService } from './buttonCall.assignment.service';
-import { DeclineReasonEnum } from './dto/create-buttonCall.dto';
+import {
+  DeclineReasonEnum,
+  GmCallReasonEnum,
+  TableNoticeActionEnum,
+} from './dto/create-buttonCall.dto';
 
 // Minimal stand-in for a mongoose query: every builder method returns the
 // query and `lean()` resolves to the given rows.
@@ -566,6 +570,99 @@ describe('ButtonCallAssignmentService.claim', () => {
       'You already have an assigned call',
     );
     expect(buttonCallModel.findOneAndUpdate).not.toHaveBeenCalled();
+  });
+});
+
+describe('ButtonCallAssignmentService table notices', () => {
+  const call = {
+    _id: 7,
+    location: 2,
+    tableName: '13',
+    type: 'GAMEMASTERCALL',
+    gmCallReason: 'EXPLANATION',
+    game: 271052,
+  };
+
+  function build(found = true) {
+    const buttonCallModel = {
+      findOneAndUpdate: jest.fn(async () => (found ? call : null)),
+    };
+    const gateway = { emitButtonCallChanged: jest.fn() };
+    const m = () => model([]) as never;
+    const service = new ButtonCallAssignmentService(
+      buttonCallModel as never,
+      m(),
+      m(),
+      m(),
+      m(),
+      m(),
+      m(),
+      m(),
+      m(),
+      gateway as never,
+      model([], null) as never,
+      model([]) as never,
+      model([]) as never,
+      { emit: jest.fn() } as never,
+      { findOne: () => ({ lean: async () => null }) } as never,
+    );
+    return { service, buttonCallModel, gateway };
+  }
+
+  it("records what the table's screen did with the message", async () => {
+    const { service, buttonCallModel, gateway } = build();
+
+    await service.recordTableNotice(7, {
+      location: 2,
+      tableName: '13',
+      action: TableNoticeActionEnum.SHOWN,
+    });
+
+    expect(buttonCallModel.findOneAndUpdate).toHaveBeenCalledWith(
+      { _id: 7, location: 2, tableName: '13', type: 'GAMEMASTERCALL' },
+      {
+        $push: {
+          tableNotices: { action: 'SHOWN', hour: expect.any(String) },
+        },
+      },
+      { new: true },
+    );
+    expect(gateway.emitButtonCallChanged).toHaveBeenCalled();
+  });
+
+  it("refuses another table's call", async () => {
+    const { service } = build(false);
+
+    await expect(
+      service.recordTableNotice(7, {
+        location: 2,
+        tableName: '14',
+        action: TableNoticeActionEnum.CLOSED,
+      }),
+    ).rejects.toThrow('Call not found');
+  });
+
+  it('records the new request when the table picks another game', async () => {
+    const { service, buttonCallModel } = build();
+    jest.spyOn(service, 'assign').mockResolvedValue(null);
+
+    await service.changeRequest(7, {
+      location: 2,
+      tableName: '13',
+      gmCallReason: GmCallReasonEnum.EXPLANATION,
+      game: 99,
+    });
+
+    const [, update] = buttonCallModel.findOneAndUpdate.mock
+      .calls[0] as unknown as [unknown, { $push: unknown }];
+    expect(update.$push).toEqual({
+      tableNotices: {
+        action: 'CHANGED',
+        hour: expect.any(String),
+        gmCallReason: 'EXPLANATION',
+        game: 99,
+      },
+    });
   });
 });
 

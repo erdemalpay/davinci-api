@@ -79,6 +79,8 @@ import {
   ButtonCallTypeEnum,
   CallReportQueryDto,
   ChangeGmCallRequestDto,
+  TableNoticeActionEnum,
+  TableNoticeDto,
   DeclineButtonCallDto,
   DeclineReasonEnum,
   GameAvailabilityStatus,
@@ -1516,6 +1518,14 @@ export class ButtonCallAssignmentService {
           explainerUnavailable: '',
           ...(dto.game === undefined && { game: '' }),
         },
+        $push: {
+          tableNotices: {
+            action: TableNoticeActionEnum.CHANGED,
+            hour: nowHour(),
+            gmCallReason: dto.gmCallReason,
+            ...(dto.game !== undefined && { game: dto.game }),
+          },
+        },
       },
       { new: true },
     );
@@ -1527,6 +1537,33 @@ export class ButtonCallAssignmentService {
       ButtonCallActionEnum.ASSIGN,
     );
     return (await this.assign(callId)) ?? changed;
+  }
+
+  // The table's screen showed the "nobody can explain this game" message,
+  // or the table closed it or cancelled the call from it. Kept on the call
+  // so we can tell later whether the table saw it.
+  async recordTableNotice(
+    callId: number,
+    dto: TableNoticeDto,
+  ): Promise<ButtonCall> {
+    const call = await this.buttonCallModel.findOneAndUpdate(
+      {
+        _id: callId,
+        location: dto.location,
+        tableName: dto.tableName,
+        type: ButtonCallTypeEnum.GAMEMASTERCALL,
+      },
+      { $push: { tableNotices: { action: dto.action, hour: nowHour() } } },
+      { new: true },
+    );
+    if (!call) {
+      throw new NotFoundException('Call not found');
+    }
+    this.websocketGateway.emitButtonCallChanged(
+      call,
+      ButtonCallActionEnum.ASSIGN,
+    );
+    return call;
   }
 
   async claim(user: User, callId: number): Promise<ButtonCall> {
