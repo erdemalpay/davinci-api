@@ -32,6 +32,27 @@ const AssignmentHistoryEntrySchema = SchemaFactory.createForClass(
   AssignmentHistoryEntry,
 );
 
+// What happened on the table's screen once nobody was left to explain the
+// game: the message was shown, the table closed it (keeps waiting),
+// cancelled the call, or changed the request (TableNoticeActionEnum).
+@Schema({ _id: false })
+export class TableNoticeEntry {
+  @Prop({ required: true, type: String })
+  action: string;
+
+  @Prop({ required: true, type: String })
+  hour: string;
+
+  // CHANGED: what the table asked for instead.
+  @Prop({ required: false, type: String })
+  gmCallReason: string;
+
+  @Prop({ required: false, type: Number })
+  game: number;
+}
+
+const TableNoticeEntrySchema = SchemaFactory.createForClass(TableNoticeEntry);
+
 @Schema({ _id: false, timestamps: true })
 export class ButtonCall extends Document {
   @Prop({ type: Number })
@@ -89,6 +110,9 @@ export class ButtonCall extends Document {
 
   @Prop({ type: [AssignmentHistoryEntrySchema], default: [] })
   assignmentHistory: AssignmentHistoryEntry[];
+
+  @Prop({ type: [TableNoticeEntrySchema], default: undefined })
+  tableNotices: TableNoticeEntry[];
 
   // The bar's order ready call: the ready orders it was raised for, and
   // whether they go upstairs. A call without orders (nothing was marked
