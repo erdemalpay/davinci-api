@@ -182,7 +182,7 @@ describe('BreakService concurrent break warning', () => {
         ),
       } as never,
     );
-    return { service, notificationService };
+    return { service, notificationService, breakModel };
   }
 
   it('warns with fewer than 4 in the cafe and someone else on a break', async () => {
@@ -191,7 +191,7 @@ describe('BreakService concurrent break warning', () => {
       ['ali', 'ayse', 'mert'],
     );
 
-    await service.create(dto as never);
+    await service.create({ ...dto, breakWarningConfirmed: true } as never);
 
     expect(notificationService.createNotification).toHaveBeenCalled();
   });
@@ -213,9 +213,27 @@ describe('BreakService concurrent break warning', () => {
       ['ali', 'ayse', 'mert', 'can'],
     );
 
-    await service.create(dto as never);
+    await service.create({ ...dto, breakWarningConfirmed: true } as never);
 
     expect(notificationService.createNotification).toHaveBeenCalled();
+  });
+
+  it('does not start the break until the warning is confirmed', async () => {
+    const { service, notificationService, breakModel } = build(
+      ['ayse', 'mert'],
+      ['ali', 'ayse', 'mert', 'can'],
+    );
+
+    await expect(service.create(dto as never)).rejects.toMatchObject({
+      status: 409,
+      response: {
+        code: 'BREAK_WARNING_REQUIRED',
+        warning: 'othersOnBreak',
+        othersOnBreak: ['ayse', 'mert'],
+      },
+    });
+    expect(breakModel.create).not.toHaveBeenCalled();
+    expect(notificationService.createNotification).not.toHaveBeenCalled();
   });
 
   it('leaves people outside operation out', async () => {
@@ -238,7 +256,7 @@ describe('BreakService concurrent break warning', () => {
       ['ali', 'ayse', 'mert', 'kasa'],
     );
 
-    await service.create(dto as never);
+    await service.create({ ...dto, breakWarningConfirmed: true } as never);
 
     expect(notificationService.createNotification).toHaveBeenCalled();
   });
