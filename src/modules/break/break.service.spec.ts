@@ -64,7 +64,12 @@ describe('BreakService.create', () => {
       breakModel as never,
       { emitBreakChanged: jest.fn() } as never,
       { findLocationById: jest.fn(async () => null) } as never,
-      { findById: jest.fn(async () => null) } as never,
+      {
+        findById: jest.fn(async () => null),
+        findUsersByIds: jest.fn(async (ids: string[]) =>
+          ids.map((id) => ({ _id: id, role: { _id: id === 'kasa' ? 12 : 2 } })),
+        ),
+      } as never,
       { addActivity: jest.fn() } as never,
       notificationService as never,
       { emit: jest.fn() } as never,
@@ -156,7 +161,12 @@ describe('BreakService concurrent break warning', () => {
       breakModel as never,
       { emitBreakChanged: jest.fn() } as never,
       { findLocationById: jest.fn(async () => null) } as never,
-      { findById: jest.fn(async () => null) } as never,
+      {
+        findById: jest.fn(async () => null),
+        findUsersByIds: jest.fn(async (ids: string[]) =>
+          ids.map((id) => ({ _id: id, role: { _id: id === 'kasa' ? 12 : 2 } })),
+        ),
+      } as never,
       { addActivity: jest.fn() } as never,
       notificationService as never,
       { emit: jest.fn() } as never,
@@ -221,6 +231,18 @@ describe('BreakService concurrent break warning', () => {
     expect(notificationService.createNotification).not.toHaveBeenCalled();
   });
 
+  it('does not count the kasa account as someone in the cafe', async () => {
+    // Without kasa only 3 people are in: one other on a break is too many.
+    const { service, notificationService } = build(
+      ['ayse'],
+      ['ali', 'ayse', 'mert', 'kasa'],
+    );
+
+    await service.create(dto as never);
+
+    expect(notificationService.createNotification).toHaveBeenCalled();
+  });
+
   it('warns for a break started by declining a call', async () => {
     const { service, notificationService } = build(['ayse'], ['ali', 'ayse']);
 
@@ -263,7 +285,10 @@ describe('BreakService break warning confirmation activity', () => {
       breakModel as never,
       { emitBreakChanged: jest.fn() } as never,
       { findLocationById: jest.fn(async () => null) } as never,
-      { findById: jest.fn(async (id: string) => ({ _id: id })) } as never,
+      {
+        findById: jest.fn(async (id: string) => ({ _id: id })),
+        findUsersByIds: jest.fn(async () => []),
+      } as never,
       activityService as never,
       {
         findAllEventNotifications: jest.fn(async () => []),

@@ -15,6 +15,7 @@ import { ButtonCall } from '../buttonCall/schemas/buttonCall.schema';
 import { LocationService } from '../location/location.service';
 import { NotificationEventType } from '../notification/notification.dto';
 import { NotificationService } from '../notification/notification.service';
+import { RoleEnum } from '../user/user.dto';
 import { UserService } from '../user/user.service';
 import { AppWebSocketGateway } from '../websocket/websocket.gateway';
 import { computeDurationMinutes } from 'src/utils/timeUtils';
@@ -99,6 +100,16 @@ export class BreakService {
     const outsideOperation = new Set(
       (shift?.shifts ?? []).flatMap((s) => s.outsideOperationUsers ?? []),
     );
+    // The shared kasa (counter) account is checked in all day but is not
+    // staff: it never counts as someone in the cafe.
+    const visitUsers = await this.userService.findUsersByIds([
+      ...new Set(visits.map((visit) => String(visit.user))),
+    ]);
+    for (const visitUser of visitUsers) {
+      if ((visitUser.role as { _id?: number })?._id === RoleEnum.COUNTER) {
+        outsideOperation.add(String(visitUser._id));
+      }
+    }
     const counted = (records: { user: unknown }[]) =>
       new Set(
         records
