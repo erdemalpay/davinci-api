@@ -232,6 +232,27 @@ describe('computeStandings', () => {
     expect(result.map((r) => r.rank)).toEqual([1, 2, 3, 4]);
   });
 
+  it('rakip ortalaması da eşitse toplam oyun skoruna bakar', () => {
+    const result = computeStandings(
+      [1, 2, 3, 4],
+      [game([1, 50, 1], [3, 10, 2]), game([2, 80, 1], [4, 10, 2])],
+    );
+    expect(result.map((r) => r.participantId)).toEqual([2, 1, 3, 4]);
+  });
+
+  it('rakip ortalaması oyun skorundan önce gelir', () => {
+    // 1 ve 2 birer puan; 1'in rakibi (3) 1 puanlı, 2'nin rakibi (4) 0 puanlı
+    const result = computeStandings(
+      [1, 2, 3, 4],
+      [
+        game([1, 50, 1], [3, 10, 2]),
+        game([2, 80, 1], [4, 10, 2]),
+        game([3, 20, 1], [5, 10, 2]),
+      ],
+    );
+    expect(result.slice(0, 3).map((r) => r.participantId)).toEqual([1, 3, 2]);
+  });
+
   it('bay puanını ekler ama maç ve rakip saymaz', () => {
     const result = computeStandings(
       [1, 2, 3],
@@ -355,9 +376,10 @@ describe('computeStandings (oyun skoruyla eşitlik bozma)', () => {
     expect(result[0]).toMatchObject({ totalScore: 10, scoreShare: 0 });
   });
 
-  it('varsayılan eşitlik bozmada skor alanlarını eklemez', () => {
+  it('varsayılan eşitlik bozmada toplam skoru döndürür, masa payını eklemez', () => {
     const [row] = computeStandings([1], [game([1, 10, 1], [2, 5, 2])]);
-    expect(row).not.toHaveProperty('totalScore');
+    expect(row.totalScore).toBe(10);
+    expect(row).not.toHaveProperty('scoreShare');
   });
 });
 
