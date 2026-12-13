@@ -15,6 +15,10 @@ import {
   STAFF_AVAILABILITY_CHANGED,
 } from '../../lib/events';
 import { BreakTypeEnum } from '../break/break.dto';
+import {
+  breakWarningRequired,
+  findBreakShortage,
+} from '../break/break.shortage';
 import { Break } from '../break/break.schema';
 import { Gameplay } from '../gameplay/gameplay.schema';
 import { GameplayTime } from '../gameplaytime/gameplaytime.schema';
@@ -1328,6 +1332,39 @@ export class ButtonCallAssignmentService {
       throw new BadRequestException(
         'Select the game the table needs help with',
       );
+    }
+    // Declining to go on a break: the same check as the Busy button, before
+    // the call is let go, so the panel can ask and retry.
+    if (
+      BUSY_STATE_FOR_DECLINE[dto.reason] === BreakTypeEnum.BREAK &&
+      !dto.breakWarningConfirmed
+    ) {
+      const date = today();
+      const alreadyBusy = await this.breakModel.exists({
+        user: user._id,
+        date,
+        finishHour: { $exists: false },
+      });
+      const shortage =
+        !alreadyBusy &&
+        (await findBreakShortage(
+          {
+            shiftModel: this.shiftModel,
+            breakModel: this.breakModel,
+            visitModel: this.visitModel,
+            findUsers: async (ids) =>
+              this.userModel
+                .find({ _id: { $in: ids } })
+                .select('name role')
+                .lean(),
+          },
+          user._id,
+          call.location,
+          date,
+        ));
+      if (shortage) {
+        throw breakWarningRequired(shortage);
+      }
     }
     const declined = await this.buttonCallModel.findOneAndUpdate(
       { _id: callId, assignedTo: user._id, finishHour: { $exists: false } },
