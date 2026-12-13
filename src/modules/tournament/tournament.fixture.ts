@@ -52,7 +52,7 @@ export interface StandingRow {
   matchesPlayed: number;
   byeCount: number;
   avgOpponentPoints: number;
-  totalScore?: number; // sadece oyun skoruyla eşitlik bozmada
+  totalScore?: number; // sınırlanmış toplam oyun skoru
   scoreShare?: number;
 }
 
@@ -450,7 +450,7 @@ const comparePlaces = (a: number[], b: number[]) => {
   return 0;
 };
 
-// Sıralama: toplam puan → eşitlik bozucu (rakip ortalaması ya da oyun skoru) → id.
+// Sıralama: toplam puan → eşitlik bozucu (rakip ortalaması, sonra toplam skor; ya da oyun skoru) → id.
 export function computeStandings(
   participantIds: number[],
   matches: PlayedMatch[],
@@ -520,7 +520,7 @@ export function computeStandings(
           ? b.totalScore - a.totalScore ||
             b.scoreShare - a.scoreShare ||
             comparePlaces(a.places, b.places)
-          : b.avg - a.avg) ||
+          : b.avg - a.avg || b.totalScore - a.totalScore) ||
         lot(a.participantId) - lot(b.participantId),
     );
   return ranked.map((row, i) => ({
@@ -529,10 +529,8 @@ export function computeStandings(
     matchesPlayed: row.matchesPlayed,
     byeCount: row.byeCount,
     avgOpponentPoints: row.avg,
-    ...(byScore && {
-      totalScore: row.totalScore,
-      scoreShare: round2(row.scoreShare),
-    }),
+    totalScore: row.totalScore,
+    ...(byScore && { scoreShare: round2(row.scoreShare) }),
     rank: i + 1,
   }));
 }
