@@ -628,21 +628,57 @@ export function countMiddlemanShares(
 export const middlemanRatio = (share?: MiddlemanShare) =>
   share && share.workedSeconds > 0 ? share.seconds / share.workedSeconds : 0;
 
+// Someone who knows more games than the candidates on average is spared:
+// their share counts this many times more, at most MAX. Knowing as many
+// games as the average or fewer leaves it as it is, so part-timers, who
+// usually know fewer games, aren't picked more often for it.
+export const MIDDLEMAN_GAME_WEIGHT_MAX = 1.5;
+
+export function middlemanGameWeight(
+  knownGames: number,
+  averageKnownGames: number,
+): number {
+  if (!(averageKnownGames > 0)) return 1;
+  return Math.min(
+    MIDDLEMAN_GAME_WEIGHT_MAX,
+    Math.max(1, knownGames / averageKnownGames),
+  );
+}
+
+// Each person's game weight against the average of the given people.
+export function middlemanGameWeights(
+  knownGames: Map<string, number>,
+): Map<string, number> {
+  const counts = [...knownGames.values()];
+  const average = counts.length
+    ? counts.reduce((sum, n) => sum + n, 0) / counts.length
+    : 0;
+  return new Map(
+    [...knownGames].map(([id, n]) => [id, middlemanGameWeight(n, average)]),
+  );
+}
+
 // The day's middleman: whoever was the middleman for the smallest share of
-// their time worked in the middleman hours lately; then the least middleman
-// time; a random one of them on a tie.
+// their time worked in the middleman hours lately, weighted by the games
+// they know (middlemanGameWeight); then the least middleman time; a random
+// one of them on a tie.
 export function pickPlannedMiddleman(
   candidates: string[],
   shares: Map<string, MiddlemanShare>,
+  knownGames: Map<string, number> = new Map(),
   random: () => number = Math.random,
 ): string | undefined {
   if (candidates.length === 0) return undefined;
-  const ratio = (id: string) => middlemanRatio(shares.get(id));
+  const weights = middlemanGameWeights(
+    new Map(candidates.map((id) => [id, knownGames.get(id) ?? 0])),
+  );
+  const score = (id: string) =>
+    middlemanRatio(shares.get(id)) * (weights.get(id) ?? 1);
   const seconds = (id: string) => shares.get(id)?.seconds ?? 0;
-  const lowest = Math.min(...candidates.map(ratio));
-  const byRatio = candidates.filter((id) => ratio(id) === lowest);
-  const least = Math.min(...byRatio.map(seconds));
-  const tied = byRatio.filter((id) => seconds(id) === least);
+  const lowest = Math.min(...candidates.map(score));
+  const byScore = candidates.filter((id) => score(id) === lowest);
+  const least = Math.min(...byScore.map(seconds));
+  const tied = byScore.filter((id) => seconds(id) === least);
   return tied[Math.floor(random() * tied.length)];
 }
 
