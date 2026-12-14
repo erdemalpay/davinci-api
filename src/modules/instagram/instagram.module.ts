@@ -6,6 +6,7 @@ import { InstagramToken, InstagramTokenSchema } from './instagram-token.schema';
 import { InstagramController } from './instagram.controller';
 import { InstagramCronService } from './instagram.cron.service';
 import { InstagramService } from './instagram.service';
+import { StorefrontInstagramController } from './storefront-instagram.controller';
 
 @Module({
   imports: [
@@ -16,6 +17,6 @@ import { InstagramService } from './instagram.service';
     ]),
   ],
   providers: [InstagramService, InstagramCronService],
-  controllers: [InstagramController],
+  controllers: [InstagramController, StorefrontInstagramController],
 })
 export class InstagramModule {}
