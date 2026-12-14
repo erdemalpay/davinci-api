@@ -80,6 +80,7 @@ import {
   toPickupFulfillmentOrders,
 } from './shopify.pickup-plan';
 import { planRefundActions } from './shopify.refund-plan';
+import { shopifyTypeForItem } from './shopifyProductType';
 
 const NEORAMA_DEPO_LOCATION = 6;
 const GAMES_FOR_WEBSITE_CACHE_TTL_SECONDS = 600;
@@ -872,9 +873,7 @@ export class ShopifyService {
     });
   }
 
-  private async fetchUnfulfilledLinesPage(
-    cursor: string | null,
-  ): Promise<{
+  private async fetchUnfulfilledLinesPage(cursor: string | null): Promise<{
     lines: UnfulfilledLine[];
     endCursor: string | null;
     hasNextPage: boolean;
@@ -950,7 +949,11 @@ export class ShopifyService {
     cursor: string | null,
     limit: number,
     search?: string,
-  ): Promise<{ customers: any[]; endCursor: string | null; hasNextPage: boolean }> {
+  ): Promise<{
+    customers: any[];
+    endCursor: string | null;
+    hasNextPage: boolean;
+  }> {
     const query = `
       query GetCustomersPaginated($cursor: String, $limit: Int!, $query: String) {
         customers(
@@ -1039,7 +1042,11 @@ export class ShopifyService {
           if (cursors[p]) {
             cursor = cursors[p];
             for (let traverse = p; traverse < page; traverse++) {
-              const result = await this.fetchCustomersPage(cursor, limit, search);
+              const result = await this.fetchCustomersPage(
+                cursor,
+                limit,
+                search,
+              );
               if (!result.endCursor) break;
               cursor = result.endCursor;
               cursors[traverse + 1] = cursor;
@@ -1051,7 +1058,11 @@ export class ShopifyService {
         if (!cursor) {
           let traverseCursor: string | null = null;
           for (let traverse = 1; traverse < page; traverse++) {
-            const result = await this.fetchCustomersPage(traverseCursor, limit, search);
+            const result = await this.fetchCustomersPage(
+              traverseCursor,
+              limit,
+              search,
+            );
             if (!result.endCursor) break;
             traverseCursor = result.endCursor;
             cursors[traverse + 1] = traverseCursor;
@@ -1153,7 +1164,9 @@ export class ShopifyService {
     const customer = response.data.customer;
     if (!customer) return null;
 
-    const orders = await this.orderService.findByShopifyCustomerIds([numericId]);
+    const orders = await this.orderService.findByShopifyCustomerIds([
+      numericId,
+    ]);
     const orderList = orders.map((order: any) => ({
       shopifyOrderNumber: order.shopifyOrderNumber ?? null,
       itemName: (order.item as any)?.name ?? null,
@@ -1382,10 +1395,19 @@ export class ShopifyService {
     shopifyCollectionIds?: string[],
   ) {
     try {
+      const category =
+        typeof item.category === 'number'
+          ? await this.menuService.findCategoryById(item.category)
+          : item.category;
+      const { productType, vendor } = shopifyTypeForItem(
+        item.name,
+        category?.name,
+      );
       const createShopifyProductItem = {
         title: item.name,
         descriptionHtml: item.description?.trim() || '-',
-        productType: 'Physical',
+        productType,
+        ...(vendor && { vendor }),
         variants: [
           {
             price: item.price.toString(),
@@ -1475,6 +1497,7 @@ export class ShopifyService {
         title: productInput.title,
         descriptionHtml: productInput.descriptionHtml,
         productType: productInput.productType,
+        ...(productInput.vendor && { vendor: productInput.vendor }),
         status: 'DRAFT',
       };
 
@@ -2446,7 +2469,9 @@ export class ShopifyService {
         if (fulfillment?.id) {
           try {
             await this.createFulfillmentEvent(fulfillment.id, 'DELIVERED');
-            this.logger.log(`Marked fulfillment ${fulfillment.id} as DELIVERED`);
+            this.logger.log(
+              `Marked fulfillment ${fulfillment.id} as DELIVERED`,
+            );
           } catch (eventError) {
             this.logger.error(
               'Failed to create fulfillment event, but fulfillment was created successfully',
@@ -2530,10 +2555,7 @@ export class ShopifyService {
 
     try {
       const raw = await this.getFulfillmentOrdersForOrder(shopifyOrderId);
-      const plan = planPickupReadiness(
-        lines,
-        toPickupFulfillmentOrders(raw),
-      );
+      const plan = planPickupReadiness(lines, toPickupFulfillmentOrders(raw));
 
       if (plan.actions.length === 0) {
         this.logger.log(
@@ -4381,7 +4403,9 @@ export class ShopifyService {
     }
   }
 
-  private buildDiscountInput(dto: CreateOrderDiscountDto | UpdateOrderDiscountDto) {
+  private buildDiscountInput(
+    dto: CreateOrderDiscountDto | UpdateOrderDiscountDto,
+  ) {
     const input: any = {};
 
     if ('title' in dto && dto.title) input.title = dto.title;
@@ -4400,20 +4424,39 @@ export class ShopifyService {
         };
       } else if (dto.valueType === DiscountValueType.FIXED_AMOUNT) {
         input.customerGets = {
-          value: { discountAmount: { amount: dto.value.toString(), appliesOnEachItem: false } },
+          value: {
+            discountAmount: {
+              amount: dto.value.toString(),
+              appliesOnEachItem: false,
+            },
+          },
           items: { all: true },
         };
       }
     }
 
-    if (dto.minimumRequirementType && dto.minimumRequirementType !== DiscountMinimumRequirementType.NONE) {
-      if (dto.minimumRequirementType === DiscountMinimumRequirementType.SUBTOTAL) {
+    if (
+      dto.minimumRequirementType &&
+      dto.minimumRequirementType !== DiscountMinimumRequirementType.NONE
+    ) {
+      if (
+        dto.minimumRequirementType === DiscountMinimumRequirementType.SUBTOTAL
+      ) {
         input.minimumRequirement = {
-          subtotal: { greaterThanOrEqualToSubtotal: dto.minimumRequirementValue?.toString() ?? '0' },
+          subtotal: {
+            greaterThanOrEqualToSubtotal:
+              dto.minimumRequirementValue?.toString() ?? '0',
+          },
         };
-      } else if (dto.minimumRequirementType === DiscountMinimumRequirementType.QUANTITY) {
+      } else if (
+        dto.minimumRequirementType === DiscountMinimumRequirementType.QUANTITY
+      ) {
         input.minimumRequirement = {
-          quantity: { greaterThanOrEqualToQuantity: String(dto.minimumRequirementValue ?? 0) },
+          quantity: {
+            greaterThanOrEqualToQuantity: String(
+              dto.minimumRequirementValue ?? 0,
+            ),
+          },
         };
       }
     }
@@ -4462,10 +4505,15 @@ export class ShopifyService {
       const input = this.buildDiscountInput(dto);
       const response = await this.executeGraphQLRequest(async () => {
         const client = await this.getGraphQLClient();
-        return await client.request(mutation, { variables: { basicCodeDiscount: input } });
+        return await client.request(mutation, {
+          variables: { basicCodeDiscount: input },
+        });
       });
 
-      this.handleGraphQLErrors(response, 'data.discountCodeBasicCreate.userErrors');
+      this.handleGraphQLErrors(
+        response,
+        'data.discountCodeBasicCreate.userErrors',
+      );
 
       const node = response.data.discountCodeBasicCreate.codeDiscountNode;
       const shopifyId = node.id;
@@ -4475,20 +4523,23 @@ export class ShopifyService {
         shopifyId,
         title: dto.title,
         code: dto.code.toUpperCase(),
-        valueType: dto.valueType === DiscountValueType.PERCENTAGE
-          ? ShopifyDiscountValueType.PERCENTAGE
-          : ShopifyDiscountValueType.FIXED_AMOUNT,
+        valueType:
+          dto.valueType === DiscountValueType.PERCENTAGE
+            ? ShopifyDiscountValueType.PERCENTAGE
+            : ShopifyDiscountValueType.FIXED_AMOUNT,
         value: dto.value,
         startsAt: new Date(dto.startsAt),
         endsAt: dto.endsAt ? new Date(dto.endsAt) : undefined,
-        minimumRequirementType: (dto.minimumRequirementType as unknown as ShopifyDiscountMinimumRequirementType)
-          ?? ShopifyDiscountMinimumRequirementType.NONE,
+        minimumRequirementType:
+          (dto.minimumRequirementType as unknown as ShopifyDiscountMinimumRequirementType) ??
+          ShopifyDiscountMinimumRequirementType.NONE,
         minimumRequirementValue: dto.minimumRequirementValue,
         usageLimit: dto.usageLimit,
         appliesOncePerCustomer: dto.appliesOncePerCustomer ?? false,
         combinesWithProductDiscounts: dto.combinesWithProductDiscounts ?? false,
         combinesWithOrderDiscounts: dto.combinesWithOrderDiscounts ?? false,
-        combinesWithShippingDiscounts: dto.combinesWithShippingDiscounts ?? false,
+        combinesWithShippingDiscounts:
+          dto.combinesWithShippingDiscounts ?? false,
         createdAt: new Date(),
         createdBy,
       });
@@ -4645,7 +4696,10 @@ export class ShopifyService {
     return response.data.discountCodesCount.count;
   }
 
-  private async fetchAutomaticBxgyDiscounts(search?: string, status?: string): Promise<any[]> {
+  private async fetchAutomaticBxgyDiscounts(
+    search?: string,
+    status?: string,
+  ): Promise<any[]> {
     const queryParts: string[] = [];
     if (search) queryParts.push(search);
     if (status) queryParts.push(`status:${status.toLowerCase()}`);
@@ -4700,7 +4754,9 @@ export class ShopifyService {
     try {
       const response = await this.executeGraphQLRequest(async () => {
         const client = await this.getGraphQLClient();
-        return await client.request(gql, { variables: { query: shopifyQuery } });
+        return await client.request(gql, {
+          variables: { query: shopifyQuery },
+        });
       });
 
       // Filter out non-BXGY automatic discounts (empty automaticDiscount objects)
@@ -4715,7 +4771,10 @@ export class ShopifyService {
     }
   }
 
-  private async fetchAutomaticOrderDiscounts(search?: string, status?: string): Promise<any[]> {
+  private async fetchAutomaticOrderDiscounts(
+    search?: string,
+    status?: string,
+  ): Promise<any[]> {
     const queryParts: string[] = [];
     if (search) queryParts.push(search);
     if (status) queryParts.push(`status:${status.toLowerCase()}`);
@@ -4760,11 +4819,19 @@ export class ShopifyService {
     try {
       const response = await this.executeGraphQLRequest(async () => {
         const client = await this.getGraphQLClient();
-        return await client.request(gql, { variables: { query: shopifyQuery } });
+        return await client.request(gql, {
+          variables: { query: shopifyQuery },
+        });
       });
 
       return response.data.automaticDiscountNodes.nodes
-        .filter((n: any) => n.automaticDiscount && n.automaticDiscount.title && 'customerGets' in n.automaticDiscount && !('customerBuys' in n.automaticDiscount))
+        .filter(
+          (n: any) =>
+            n.automaticDiscount &&
+            n.automaticDiscount.title &&
+            'customerGets' in n.automaticDiscount &&
+            !('customerBuys' in n.automaticDiscount),
+        )
         .map((n: any) => ({
           id: n.id,
           codeDiscount: n.automaticDiscount,
@@ -4774,7 +4841,10 @@ export class ShopifyService {
     }
   }
 
-  private async fetchAutomaticProductDiscounts(search?: string, status?: string): Promise<any[]> {
+  private async fetchAutomaticProductDiscounts(
+    search?: string,
+    status?: string,
+  ): Promise<any[]> {
     const queryParts: string[] = [];
     if (search) queryParts.push(search);
     if (status) queryParts.push(`status:${status.toLowerCase()}`);
@@ -4821,13 +4891,21 @@ export class ShopifyService {
     try {
       const response = await this.executeGraphQLRequest(async () => {
         const client = await this.getGraphQLClient();
-        return await client.request(gql, { variables: { query: shopifyQuery } });
+        return await client.request(gql, {
+          variables: { query: shopifyQuery },
+        });
       });
 
       return response.data.automaticDiscountNodes.nodes
         .filter((n: any) => {
           const ad = n.automaticDiscount;
-          if (!ad || !ad.title || !('customerGets' in ad) || ('customerBuys' in ad)) return false;
+          if (
+            !ad ||
+            !ad.title ||
+            !('customerGets' in ad) ||
+            'customerBuys' in ad
+          )
+            return false;
           const items = ad.customerGets?.items;
           return items && !('allItems' in items);
         })
@@ -4840,7 +4918,10 @@ export class ShopifyService {
     }
   }
 
-  private async fetchAutomaticFreeShippingDiscounts(search?: string, status?: string): Promise<any[]> {
+  private async fetchAutomaticFreeShippingDiscounts(
+    search?: string,
+    status?: string,
+  ): Promise<any[]> {
     const queryParts: string[] = [];
     if (search) queryParts.push(search);
     if (status) queryParts.push(`status:${status.toLowerCase()}`);
@@ -4876,11 +4957,19 @@ export class ShopifyService {
     try {
       const response = await this.executeGraphQLRequest(async () => {
         const client = await this.getGraphQLClient();
-        return await client.request(gql, { variables: { query: shopifyQuery } });
+        return await client.request(gql, {
+          variables: { query: shopifyQuery },
+        });
       });
 
       return response.data.automaticDiscountNodes.nodes
-        .filter((n: any) => n.automaticDiscount && n.automaticDiscount.title && !('customerGets' in n.automaticDiscount) && !('customerBuys' in n.automaticDiscount))
+        .filter(
+          (n: any) =>
+            n.automaticDiscount &&
+            n.automaticDiscount.title &&
+            !('customerGets' in n.automaticDiscount) &&
+            !('customerBuys' in n.automaticDiscount),
+        )
         .map((n: any) => ({
           id: n.id,
           codeDiscount: n.automaticDiscount,
@@ -4890,11 +4979,15 @@ export class ShopifyService {
     }
   }
 
-  private async fetchAllDiscountsAndCache(search?: string, status?: string): Promise<any[]> {
+  private async fetchAllDiscountsAndCache(
+    search?: string,
+    status?: string,
+  ): Promise<any[]> {
     const queryParts: string[] = [];
     if (search) queryParts.push(search);
     if (status) queryParts.push(`status:${status.toLowerCase()}`);
-    const shopifyQuery = queryParts.length > 0 ? queryParts.join(' ') : undefined;
+    const shopifyQuery =
+      queryParts.length > 0 ? queryParts.join(' ') : undefined;
 
     const searchKey = encodeURIComponent(shopifyQuery || '');
     const cacheKey = `${RedisKeys.ShopifyDiscountAllCache}:${searchKey}`;
@@ -4921,7 +5014,13 @@ export class ShopifyService {
       this.fetchAutomaticProductDiscounts(search, status),
     ]);
 
-    const all = [...bxgy, ...order, ...freeShipping, ...product, ...allCodeNodes];
+    const all = [
+      ...bxgy,
+      ...order,
+      ...freeShipping,
+      ...product,
+      ...allCodeNodes,
+    ];
     await this.redisService.set(cacheKey, all, 1800);
     return all;
   }
@@ -5101,7 +5200,10 @@ export class ShopifyService {
         });
       });
 
-      this.handleGraphQLErrors(response, 'data.discountCodeBasicUpdate.userErrors');
+      this.handleGraphQLErrors(
+        response,
+        'data.discountCodeBasicUpdate.userErrors',
+      );
 
       await this.shopifyDiscountModel.findOneAndUpdate(
         { shopifyId: shopifyGid },
@@ -5111,14 +5213,28 @@ export class ShopifyService {
           ...(dto.valueType && { valueType: dto.valueType }),
           ...(dto.value != null && { value: dto.value }),
           ...(dto.startsAt && { startsAt: new Date(dto.startsAt) }),
-          ...('endsAt' in dto && { endsAt: dto.endsAt ? new Date(dto.endsAt) : null }),
-          ...(dto.minimumRequirementType && { minimumRequirementType: dto.minimumRequirementType }),
-          ...(dto.minimumRequirementValue != null && { minimumRequirementValue: dto.minimumRequirementValue }),
+          ...('endsAt' in dto && {
+            endsAt: dto.endsAt ? new Date(dto.endsAt) : null,
+          }),
+          ...(dto.minimumRequirementType && {
+            minimumRequirementType: dto.minimumRequirementType,
+          }),
+          ...(dto.minimumRequirementValue != null && {
+            minimumRequirementValue: dto.minimumRequirementValue,
+          }),
           ...(dto.usageLimit != null && { usageLimit: dto.usageLimit }),
-          ...(dto.appliesOncePerCustomer != null && { appliesOncePerCustomer: dto.appliesOncePerCustomer }),
-          ...(dto.combinesWithProductDiscounts != null && { combinesWithProductDiscounts: dto.combinesWithProductDiscounts }),
-          ...(dto.combinesWithOrderDiscounts != null && { combinesWithOrderDiscounts: dto.combinesWithOrderDiscounts }),
-          ...(dto.combinesWithShippingDiscounts != null && { combinesWithShippingDiscounts: dto.combinesWithShippingDiscounts }),
+          ...(dto.appliesOncePerCustomer != null && {
+            appliesOncePerCustomer: dto.appliesOncePerCustomer,
+          }),
+          ...(dto.combinesWithProductDiscounts != null && {
+            combinesWithProductDiscounts: dto.combinesWithProductDiscounts,
+          }),
+          ...(dto.combinesWithOrderDiscounts != null && {
+            combinesWithOrderDiscounts: dto.combinesWithOrderDiscounts,
+          }),
+          ...(dto.combinesWithShippingDiscounts != null && {
+            combinesWithShippingDiscounts: dto.combinesWithShippingDiscounts,
+          }),
         },
       );
 
@@ -5134,7 +5250,9 @@ export class ShopifyService {
     }
   }
 
-  private buildAutomaticOrderDiscountInput(dto: CreateAutomaticOrderDiscountDto | UpdateAutomaticOrderDiscountDto) {
+  private buildAutomaticOrderDiscountInput(
+    dto: CreateAutomaticOrderDiscountDto | UpdateAutomaticOrderDiscountDto,
+  ) {
     const input: any = {};
 
     if (dto.title) input.title = dto.title;
@@ -5149,18 +5267,29 @@ export class ShopifyService {
         };
       } else {
         input.customerGets = {
-          value: { discountAmount: { amount: dto.value.toString(), appliesOnEachItem: false } },
+          value: {
+            discountAmount: {
+              amount: dto.value.toString(),
+              appliesOnEachItem: false,
+            },
+          },
           items: { all: true },
         };
       }
     }
 
     const minimumRequirement: any = {};
-    if (dto.minimumRequirementType === DiscountMinimumRequirementType.SUBTOTAL && dto.minimumRequirementValue != null) {
+    if (
+      dto.minimumRequirementType === DiscountMinimumRequirementType.SUBTOTAL &&
+      dto.minimumRequirementValue != null
+    ) {
       minimumRequirement.subtotal = {
         greaterThanOrEqualToSubtotal: dto.minimumRequirementValue.toString(),
       };
-    } else if (dto.minimumRequirementType === DiscountMinimumRequirementType.QUANTITY && dto.minimumRequirementValue != null) {
+    } else if (
+      dto.minimumRequirementType === DiscountMinimumRequirementType.QUANTITY &&
+      dto.minimumRequirementValue != null
+    ) {
       minimumRequirement.quantity = {
         greaterThanOrEqualToQuantity: String(dto.minimumRequirementValue),
       };
@@ -5204,30 +5333,39 @@ export class ShopifyService {
       const input = this.buildAutomaticOrderDiscountInput(dto);
       const response = await this.executeGraphQLRequest(async () => {
         const client = await this.getGraphQLClient();
-        return await client.request(mutation, { variables: { automaticBasicDiscount: input } });
+        return await client.request(mutation, {
+          variables: { automaticBasicDiscount: input },
+        });
       });
 
-      this.handleGraphQLErrors(response, 'data.discountAutomaticBasicCreate.userErrors');
+      this.handleGraphQLErrors(
+        response,
+        'data.discountAutomaticBasicCreate.userErrors',
+      );
 
-      const node = response.data.discountAutomaticBasicCreate.automaticDiscountNode;
+      const node =
+        response.data.discountAutomaticBasicCreate.automaticDiscountNode;
       const shopifyId = node.id;
 
       await this.shopifyDiscountModel.create({
         shopifyId,
         title: dto.title,
         discountKind: ShopifyDiscountKind.ORDER_DISCOUNT_AUTOMATIC,
-        valueType: dto.valueType === DiscountValueType.PERCENTAGE
-          ? ShopifyDiscountValueType.PERCENTAGE
-          : ShopifyDiscountValueType.FIXED_AMOUNT,
+        valueType:
+          dto.valueType === DiscountValueType.PERCENTAGE
+            ? ShopifyDiscountValueType.PERCENTAGE
+            : ShopifyDiscountValueType.FIXED_AMOUNT,
         value: dto.value,
         startsAt: new Date(dto.startsAt),
         endsAt: dto.endsAt ? new Date(dto.endsAt) : undefined,
-        minimumRequirementType: (dto.minimumRequirementType as unknown as ShopifyDiscountMinimumRequirementType)
-          ?? ShopifyDiscountMinimumRequirementType.NONE,
+        minimumRequirementType:
+          (dto.minimumRequirementType as unknown as ShopifyDiscountMinimumRequirementType) ??
+          ShopifyDiscountMinimumRequirementType.NONE,
         minimumRequirementValue: dto.minimumRequirementValue,
         combinesWithProductDiscounts: dto.combinesWithProductDiscounts ?? false,
         combinesWithOrderDiscounts: dto.combinesWithOrderDiscounts ?? false,
-        combinesWithShippingDiscounts: dto.combinesWithShippingDiscounts ?? false,
+        combinesWithShippingDiscounts:
+          dto.combinesWithShippingDiscounts ?? false,
         createdAt: new Date(),
       });
 
@@ -5271,7 +5409,10 @@ export class ShopifyService {
         });
       });
 
-      this.handleGraphQLErrors(response, 'data.discountAutomaticBasicUpdate.userErrors');
+      this.handleGraphQLErrors(
+        response,
+        'data.discountAutomaticBasicUpdate.userErrors',
+      );
 
       await this.shopifyDiscountModel.findOneAndUpdate(
         { shopifyId: shopifyGid },
@@ -5280,12 +5421,24 @@ export class ShopifyService {
           ...(dto.valueType && { valueType: dto.valueType }),
           ...(dto.value != null && { value: dto.value }),
           ...(dto.startsAt && { startsAt: new Date(dto.startsAt) }),
-          ...('endsAt' in dto && { endsAt: dto.endsAt ? new Date(dto.endsAt) : null }),
-          ...(dto.minimumRequirementType && { minimumRequirementType: dto.minimumRequirementType }),
-          ...(dto.minimumRequirementValue != null && { minimumRequirementValue: dto.minimumRequirementValue }),
-          ...(dto.combinesWithProductDiscounts != null && { combinesWithProductDiscounts: dto.combinesWithProductDiscounts }),
-          ...(dto.combinesWithOrderDiscounts != null && { combinesWithOrderDiscounts: dto.combinesWithOrderDiscounts }),
-          ...(dto.combinesWithShippingDiscounts != null && { combinesWithShippingDiscounts: dto.combinesWithShippingDiscounts }),
+          ...('endsAt' in dto && {
+            endsAt: dto.endsAt ? new Date(dto.endsAt) : null,
+          }),
+          ...(dto.minimumRequirementType && {
+            minimumRequirementType: dto.minimumRequirementType,
+          }),
+          ...(dto.minimumRequirementValue != null && {
+            minimumRequirementValue: dto.minimumRequirementValue,
+          }),
+          ...(dto.combinesWithProductDiscounts != null && {
+            combinesWithProductDiscounts: dto.combinesWithProductDiscounts,
+          }),
+          ...(dto.combinesWithOrderDiscounts != null && {
+            combinesWithOrderDiscounts: dto.combinesWithOrderDiscounts,
+          }),
+          ...(dto.combinesWithShippingDiscounts != null && {
+            combinesWithShippingDiscounts: dto.combinesWithShippingDiscounts,
+          }),
         },
       );
 
@@ -5295,13 +5448,16 @@ export class ShopifyService {
     } catch (error) {
       this.logError('Error updating automatic order discount', error);
       throw new HttpException(
-        error?.message || 'Unable to update automatic order discount in Shopify.',
+        error?.message ||
+          'Unable to update automatic order discount in Shopify.',
         HttpStatus.INTERNAL_SERVER_ERROR,
       );
     }
   }
 
-  private buildProductDiscountInput(dto: CreateProductDiscountDto | UpdateProductDiscountDto) {
+  private buildProductDiscountInput(
+    dto: CreateProductDiscountDto | UpdateProductDiscountDto,
+  ) {
     const input: any = {};
 
     if ('title' in dto && dto.title) input.title = dto.title;
@@ -5320,10 +5476,20 @@ export class ShopifyService {
         id.startsWith('gid://') ? id : `gid://shopify/Collection/${id}`;
 
       let items: any;
-      if (appliesTo === ProductDiscountAppliesTo.PRODUCTS && dto.productIds?.length) {
-        items = { products: { productsToAdd: dto.productIds.map(toProductGid) } };
-      } else if (appliesTo === ProductDiscountAppliesTo.COLLECTIONS && dto.collectionIds?.length) {
-        items = { collections: { add: dto.collectionIds.map(toCollectionGid) } };
+      if (
+        appliesTo === ProductDiscountAppliesTo.PRODUCTS &&
+        dto.productIds?.length
+      ) {
+        items = {
+          products: { productsToAdd: dto.productIds.map(toProductGid) },
+        };
+      } else if (
+        appliesTo === ProductDiscountAppliesTo.COLLECTIONS &&
+        dto.collectionIds?.length
+      ) {
+        items = {
+          collections: { add: dto.collectionIds.map(toCollectionGid) },
+        };
       } else {
         items = { all: true };
       }
@@ -5332,20 +5498,39 @@ export class ShopifyService {
         input.customerGets = { value: { percentage: dto.value / 100 }, items };
       } else if (dto.valueType === DiscountValueType.FIXED_AMOUNT) {
         input.customerGets = {
-          value: { discountAmount: { amount: dto.value.toString(), appliesOnEachItem: false } },
+          value: {
+            discountAmount: {
+              amount: dto.value.toString(),
+              appliesOnEachItem: false,
+            },
+          },
           items,
         };
       }
     }
 
-    if (dto.minimumRequirementType && dto.minimumRequirementType !== DiscountMinimumRequirementType.NONE) {
-      if (dto.minimumRequirementType === DiscountMinimumRequirementType.SUBTOTAL) {
+    if (
+      dto.minimumRequirementType &&
+      dto.minimumRequirementType !== DiscountMinimumRequirementType.NONE
+    ) {
+      if (
+        dto.minimumRequirementType === DiscountMinimumRequirementType.SUBTOTAL
+      ) {
         input.minimumRequirement = {
-          subtotal: { greaterThanOrEqualToSubtotal: dto.minimumRequirementValue?.toString() ?? '0' },
+          subtotal: {
+            greaterThanOrEqualToSubtotal:
+              dto.minimumRequirementValue?.toString() ?? '0',
+          },
         };
-      } else if (dto.minimumRequirementType === DiscountMinimumRequirementType.QUANTITY) {
+      } else if (
+        dto.minimumRequirementType === DiscountMinimumRequirementType.QUANTITY
+      ) {
         input.minimumRequirement = {
-          quantity: { greaterThanOrEqualToQuantity: String(dto.minimumRequirementValue ?? 0) },
+          quantity: {
+            greaterThanOrEqualToQuantity: String(
+              dto.minimumRequirementValue ?? 0,
+            ),
+          },
         };
       }
     }
@@ -5361,7 +5546,10 @@ export class ShopifyService {
     return input;
   }
 
-  async createProductDiscount(dto: CreateProductDiscountDto, createdBy?: string) {
+  async createProductDiscount(
+    dto: CreateProductDiscountDto,
+    createdBy?: string,
+  ) {
     const mutation = `
       mutation discountCodeBasicCreate($basicCodeDiscount: DiscountCodeBasicInput!) {
         discountCodeBasicCreate(basicCodeDiscount: $basicCodeDiscount) {
@@ -5387,10 +5575,15 @@ export class ShopifyService {
       const input = this.buildProductDiscountInput(dto);
       const response = await this.executeGraphQLRequest(async () => {
         const client = await this.getGraphQLClient();
-        return await client.request(mutation, { variables: { basicCodeDiscount: input } });
+        return await client.request(mutation, {
+          variables: { basicCodeDiscount: input },
+        });
       });
 
-      this.handleGraphQLErrors(response, 'data.discountCodeBasicCreate.userErrors');
+      this.handleGraphQLErrors(
+        response,
+        'data.discountCodeBasicCreate.userErrors',
+      );
 
       const node = response.data.discountCodeBasicCreate.codeDiscountNode;
       const shopifyId = node.id;
@@ -5400,23 +5593,26 @@ export class ShopifyService {
         title: dto.title,
         code: dto.code.toUpperCase(),
         discountKind: ShopifyDiscountKind.PRODUCT_DISCOUNT,
-        valueType: dto.valueType === DiscountValueType.PERCENTAGE
-          ? ShopifyDiscountValueType.PERCENTAGE
-          : ShopifyDiscountValueType.FIXED_AMOUNT,
+        valueType:
+          dto.valueType === DiscountValueType.PERCENTAGE
+            ? ShopifyDiscountValueType.PERCENTAGE
+            : ShopifyDiscountValueType.FIXED_AMOUNT,
         value: dto.value,
         appliesTo: dto.appliesTo,
         productIds: dto.productIds,
         collectionIds: dto.collectionIds,
         startsAt: new Date(dto.startsAt),
         endsAt: dto.endsAt ? new Date(dto.endsAt) : undefined,
-        minimumRequirementType: (dto.minimumRequirementType as unknown as ShopifyDiscountMinimumRequirementType)
-          ?? ShopifyDiscountMinimumRequirementType.NONE,
+        minimumRequirementType:
+          (dto.minimumRequirementType as unknown as ShopifyDiscountMinimumRequirementType) ??
+          ShopifyDiscountMinimumRequirementType.NONE,
         minimumRequirementValue: dto.minimumRequirementValue,
         usageLimit: dto.usageLimit,
         appliesOncePerCustomer: dto.appliesOncePerCustomer ?? false,
         combinesWithProductDiscounts: dto.combinesWithProductDiscounts ?? false,
         combinesWithOrderDiscounts: dto.combinesWithOrderDiscounts ?? false,
-        combinesWithShippingDiscounts: dto.combinesWithShippingDiscounts ?? false,
+        combinesWithShippingDiscounts:
+          dto.combinesWithShippingDiscounts ?? false,
         createdAt: new Date(),
         createdBy,
       });
@@ -5468,7 +5664,10 @@ export class ShopifyService {
         });
       });
 
-      this.handleGraphQLErrors(response, 'data.discountCodeBasicUpdate.userErrors');
+      this.handleGraphQLErrors(
+        response,
+        'data.discountCodeBasicUpdate.userErrors',
+      );
 
       await this.shopifyDiscountModel.findOneAndUpdate(
         { shopifyId: shopifyGid },
@@ -5481,14 +5680,28 @@ export class ShopifyService {
           ...(dto.productIds && { productIds: dto.productIds }),
           ...(dto.collectionIds && { collectionIds: dto.collectionIds }),
           ...(dto.startsAt && { startsAt: new Date(dto.startsAt) }),
-          ...('endsAt' in dto && { endsAt: dto.endsAt ? new Date(dto.endsAt) : null }),
-          ...(dto.minimumRequirementType && { minimumRequirementType: dto.minimumRequirementType }),
-          ...(dto.minimumRequirementValue != null && { minimumRequirementValue: dto.minimumRequirementValue }),
+          ...('endsAt' in dto && {
+            endsAt: dto.endsAt ? new Date(dto.endsAt) : null,
+          }),
+          ...(dto.minimumRequirementType && {
+            minimumRequirementType: dto.minimumRequirementType,
+          }),
+          ...(dto.minimumRequirementValue != null && {
+            minimumRequirementValue: dto.minimumRequirementValue,
+          }),
           ...(dto.usageLimit != null && { usageLimit: dto.usageLimit }),
-          ...(dto.appliesOncePerCustomer != null && { appliesOncePerCustomer: dto.appliesOncePerCustomer }),
-          ...(dto.combinesWithProductDiscounts != null && { combinesWithProductDiscounts: dto.combinesWithProductDiscounts }),
-          ...(dto.combinesWithOrderDiscounts != null && { combinesWithOrderDiscounts: dto.combinesWithOrderDiscounts }),
-          ...(dto.combinesWithShippingDiscounts != null && { combinesWithShippingDiscounts: dto.combinesWithShippingDiscounts }),
+          ...(dto.appliesOncePerCustomer != null && {
+            appliesOncePerCustomer: dto.appliesOncePerCustomer,
+          }),
+          ...(dto.combinesWithProductDiscounts != null && {
+            combinesWithProductDiscounts: dto.combinesWithProductDiscounts,
+          }),
+          ...(dto.combinesWithOrderDiscounts != null && {
+            combinesWithOrderDiscounts: dto.combinesWithOrderDiscounts,
+          }),
+          ...(dto.combinesWithShippingDiscounts != null && {
+            combinesWithShippingDiscounts: dto.combinesWithShippingDiscounts,
+          }),
         },
       );
 
@@ -5504,7 +5717,9 @@ export class ShopifyService {
     }
   }
 
-  private buildAutomaticProductDiscountInput(dto: CreateAutomaticProductDiscountDto | UpdateAutomaticProductDiscountDto) {
+  private buildAutomaticProductDiscountInput(
+    dto: CreateAutomaticProductDiscountDto | UpdateAutomaticProductDiscountDto,
+  ) {
     const toProductGid = (id: string) =>
       id.startsWith('gid://') ? id : `gid://shopify/Product/${id}`;
     const toCollectionGid = (id: string) =>
@@ -5520,10 +5735,20 @@ export class ShopifyService {
       const appliesTo = dto.appliesTo ?? ProductDiscountAppliesTo.ALL;
 
       let items: any;
-      if (appliesTo === ProductDiscountAppliesTo.PRODUCTS && dto.productIds?.length) {
-        items = { products: { productsToAdd: dto.productIds.map(toProductGid) } };
-      } else if (appliesTo === ProductDiscountAppliesTo.COLLECTIONS && dto.collectionIds?.length) {
-        items = { collections: { add: dto.collectionIds.map(toCollectionGid) } };
+      if (
+        appliesTo === ProductDiscountAppliesTo.PRODUCTS &&
+        dto.productIds?.length
+      ) {
+        items = {
+          products: { productsToAdd: dto.productIds.map(toProductGid) },
+        };
+      } else if (
+        appliesTo === ProductDiscountAppliesTo.COLLECTIONS &&
+        dto.collectionIds?.length
+      ) {
+        items = {
+          collections: { add: dto.collectionIds.map(toCollectionGid) },
+        };
       } else {
         items = { all: true };
       }
@@ -5532,20 +5757,39 @@ export class ShopifyService {
         input.customerGets = { value: { percentage: dto.value / 100 }, items };
       } else {
         input.customerGets = {
-          value: { discountAmount: { amount: dto.value.toString(), appliesOnEachItem: false } },
+          value: {
+            discountAmount: {
+              amount: dto.value.toString(),
+              appliesOnEachItem: false,
+            },
+          },
           items,
         };
       }
     }
 
-    if (dto.minimumRequirementType && dto.minimumRequirementType !== DiscountMinimumRequirementType.NONE) {
-      if (dto.minimumRequirementType === DiscountMinimumRequirementType.SUBTOTAL) {
+    if (
+      dto.minimumRequirementType &&
+      dto.minimumRequirementType !== DiscountMinimumRequirementType.NONE
+    ) {
+      if (
+        dto.minimumRequirementType === DiscountMinimumRequirementType.SUBTOTAL
+      ) {
         input.minimumRequirement = {
-          subtotal: { greaterThanOrEqualToSubtotal: dto.minimumRequirementValue?.toString() ?? '0' },
+          subtotal: {
+            greaterThanOrEqualToSubtotal:
+              dto.minimumRequirementValue?.toString() ?? '0',
+          },
         };
-      } else if (dto.minimumRequirementType === DiscountMinimumRequirementType.QUANTITY) {
+      } else if (
+        dto.minimumRequirementType === DiscountMinimumRequirementType.QUANTITY
+      ) {
         input.minimumRequirement = {
-          quantity: { greaterThanOrEqualToQuantity: String(dto.minimumRequirementValue ?? 0) },
+          quantity: {
+            greaterThanOrEqualToQuantity: String(
+              dto.minimumRequirementValue ?? 0,
+            ),
+          },
         };
       }
     }
@@ -5585,33 +5829,42 @@ export class ShopifyService {
       const input = this.buildAutomaticProductDiscountInput(dto);
       const response = await this.executeGraphQLRequest(async () => {
         const client = await this.getGraphQLClient();
-        return await client.request(mutation, { variables: { automaticBasicDiscount: input } });
+        return await client.request(mutation, {
+          variables: { automaticBasicDiscount: input },
+        });
       });
 
-      this.handleGraphQLErrors(response, 'data.discountAutomaticBasicCreate.userErrors');
+      this.handleGraphQLErrors(
+        response,
+        'data.discountAutomaticBasicCreate.userErrors',
+      );
 
-      const node = response.data.discountAutomaticBasicCreate.automaticDiscountNode;
+      const node =
+        response.data.discountAutomaticBasicCreate.automaticDiscountNode;
       const shopifyId = node.id;
 
       await this.shopifyDiscountModel.create({
         shopifyId,
         title: dto.title,
         discountKind: ShopifyDiscountKind.PRODUCT_DISCOUNT_AUTOMATIC,
-        valueType: dto.valueType === DiscountValueType.PERCENTAGE
-          ? ShopifyDiscountValueType.PERCENTAGE
-          : ShopifyDiscountValueType.FIXED_AMOUNT,
+        valueType:
+          dto.valueType === DiscountValueType.PERCENTAGE
+            ? ShopifyDiscountValueType.PERCENTAGE
+            : ShopifyDiscountValueType.FIXED_AMOUNT,
         value: dto.value,
         appliesTo: dto.appliesTo,
         productIds: dto.productIds,
         collectionIds: dto.collectionIds,
         startsAt: new Date(dto.startsAt),
         endsAt: dto.endsAt ? new Date(dto.endsAt) : undefined,
-        minimumRequirementType: (dto.minimumRequirementType as unknown as ShopifyDiscountMinimumRequirementType)
-          ?? ShopifyDiscountMinimumRequirementType.NONE,
+        minimumRequirementType:
+          (dto.minimumRequirementType as unknown as ShopifyDiscountMinimumRequirementType) ??
+          ShopifyDiscountMinimumRequirementType.NONE,
         minimumRequirementValue: dto.minimumRequirementValue,
         combinesWithProductDiscounts: dto.combinesWithProductDiscounts ?? false,
         combinesWithOrderDiscounts: dto.combinesWithOrderDiscounts ?? false,
-        combinesWithShippingDiscounts: dto.combinesWithShippingDiscounts ?? false,
+        combinesWithShippingDiscounts:
+          dto.combinesWithShippingDiscounts ?? false,
         createdAt: new Date(),
       });
 
@@ -5655,7 +5908,10 @@ export class ShopifyService {
         });
       });
 
-      this.handleGraphQLErrors(response, 'data.discountAutomaticBasicUpdate.userErrors');
+      this.handleGraphQLErrors(
+        response,
+        'data.discountAutomaticBasicUpdate.userErrors',
+      );
 
       await this.shopifyDiscountModel.findOneAndUpdate(
         { shopifyId: shopifyGid },
@@ -5667,12 +5923,24 @@ export class ShopifyService {
           ...(dto.productIds && { productIds: dto.productIds }),
           ...(dto.collectionIds && { collectionIds: dto.collectionIds }),
           ...(dto.startsAt && { startsAt: new Date(dto.startsAt) }),
-          ...('endsAt' in dto && { endsAt: dto.endsAt ? new Date(dto.endsAt) : null }),
-          ...(dto.minimumRequirementType && { minimumRequirementType: dto.minimumRequirementType }),
-          ...(dto.minimumRequirementValue != null && { minimumRequirementValue: dto.minimumRequirementValue }),
-          ...(dto.combinesWithProductDiscounts != null && { combinesWithProductDiscounts: dto.combinesWithProductDiscounts }),
-          ...(dto.combinesWithOrderDiscounts != null && { combinesWithOrderDiscounts: dto.combinesWithOrderDiscounts }),
-          ...(dto.combinesWithShippingDiscounts != null && { combinesWithShippingDiscounts: dto.combinesWithShippingDiscounts }),
+          ...('endsAt' in dto && {
+            endsAt: dto.endsAt ? new Date(dto.endsAt) : null,
+          }),
+          ...(dto.minimumRequirementType && {
+            minimumRequirementType: dto.minimumRequirementType,
+          }),
+          ...(dto.minimumRequirementValue != null && {
+            minimumRequirementValue: dto.minimumRequirementValue,
+          }),
+          ...(dto.combinesWithProductDiscounts != null && {
+            combinesWithProductDiscounts: dto.combinesWithProductDiscounts,
+          }),
+          ...(dto.combinesWithOrderDiscounts != null && {
+            combinesWithOrderDiscounts: dto.combinesWithOrderDiscounts,
+          }),
+          ...(dto.combinesWithShippingDiscounts != null && {
+            combinesWithShippingDiscounts: dto.combinesWithShippingDiscounts,
+          }),
         },
       );
 
@@ -5682,19 +5950,26 @@ export class ShopifyService {
     } catch (error) {
       this.logError('Error updating automatic product discount', error);
       throw new HttpException(
-        error?.message || 'Unable to update automatic product discount in Shopify.',
+        error?.message ||
+          'Unable to update automatic product discount in Shopify.',
         HttpStatus.INTERNAL_SERVER_ERROR,
       );
     }
   }
 
-  private buildBxgyDiscountInput(dto: CreateBxgyDiscountDto | UpdateBxgyDiscountDto) {
+  private buildBxgyDiscountInput(
+    dto: CreateBxgyDiscountDto | UpdateBxgyDiscountDto,
+  ) {
     const toProductGid = (id: string) =>
       id.startsWith('gid://') ? id : `gid://shopify/Product/${id}`;
     const toCollectionGid = (id: string) =>
       id.startsWith('gid://') ? id : `gid://shopify/Collection/${id}`;
 
-    const buildItems = (scope: string | undefined, productIds?: string[], collectionIds?: string[]) => {
+    const buildItems = (
+      scope: string | undefined,
+      productIds?: string[],
+      collectionIds?: string[],
+    ) => {
       if (scope === 'PRODUCTS' && productIds?.length) {
         return { products: { productsToAdd: productIds.map(toProductGid) } };
       } else if (scope === 'COLLECTIONS' && collectionIds?.length) {
@@ -5710,10 +5985,15 @@ export class ShopifyService {
     if ('startsAt' in dto && dto.startsAt) input.startsAt = dto.startsAt;
     if ('endsAt' in dto) input.endsAt = dto.endsAt ?? null;
     if ('usageLimit' in dto) input.usageLimit = dto.usageLimit ?? null;
-    if ('appliesOncePerCustomer' in dto) input.appliesOncePerCustomer = dto.appliesOncePerCustomer ?? false;
+    if ('appliesOncePerCustomer' in dto)
+      input.appliesOncePerCustomer = dto.appliesOncePerCustomer ?? false;
 
     if (dto.buyQuantityOrAmount != null) {
-      const buyItems = buildItems(dto.buyProductScope, dto.buyProductIds, dto.buyCollectionIds);
+      const buyItems = buildItems(
+        dto.buyProductScope,
+        dto.buyProductIds,
+        dto.buyCollectionIds,
+      );
       if (dto.buyRequirementType === BxgyBuyRequirementType.AMOUNT) {
         input.customerBuys = {
           value: { amount: String(dto.buyQuantityOrAmount) },
@@ -5728,14 +6008,29 @@ export class ShopifyService {
     }
 
     if (dto.getQuantity != null && dto.bxgyDiscountType) {
-      const getItems = buildItems(dto.getProductScope, dto.getProductIds, dto.getCollectionIds);
+      const getItems = buildItems(
+        dto.getProductScope,
+        dto.getProductIds,
+        dto.getCollectionIds,
+      );
       let effect: any;
       if (dto.bxgyDiscountType === BxgyDiscountType.FREE) {
         effect = { percentage: 1.0 };
-      } else if (dto.bxgyDiscountType === BxgyDiscountType.PERCENTAGE && dto.bxgyDiscountValue != null) {
+      } else if (
+        dto.bxgyDiscountType === BxgyDiscountType.PERCENTAGE &&
+        dto.bxgyDiscountValue != null
+      ) {
         effect = { percentage: dto.bxgyDiscountValue / 100 };
-      } else if (dto.bxgyDiscountType === BxgyDiscountType.AMOUNT && dto.bxgyDiscountValue != null) {
-        effect = { discountAmount: { amount: String(dto.bxgyDiscountValue), appliesOnEachItem: true } };
+      } else if (
+        dto.bxgyDiscountType === BxgyDiscountType.AMOUNT &&
+        dto.bxgyDiscountValue != null
+      ) {
+        effect = {
+          discountAmount: {
+            amount: String(dto.bxgyDiscountValue),
+            appliesOnEachItem: true,
+          },
+        };
       } else {
         effect = { percentage: 1.0 };
       }
@@ -5787,10 +6082,15 @@ export class ShopifyService {
       const input = this.buildBxgyDiscountInput(dto);
       const response = await this.executeGraphQLRequest(async () => {
         const client = await this.getGraphQLClient();
-        return await client.request(mutation, { variables: { bxgyCodeDiscount: input } });
+        return await client.request(mutation, {
+          variables: { bxgyCodeDiscount: input },
+        });
       });
 
-      this.handleGraphQLErrors(response, 'data.discountCodeBxgyCreate.userErrors');
+      this.handleGraphQLErrors(
+        response,
+        'data.discountCodeBxgyCreate.userErrors',
+      );
 
       const node = response.data.discountCodeBxgyCreate.codeDiscountNode;
       const shopifyId = node.id;
@@ -5817,7 +6117,8 @@ export class ShopifyService {
         appliesOncePerCustomer: dto.appliesOncePerCustomer ?? false,
         combinesWithProductDiscounts: dto.combinesWithProductDiscounts ?? false,
         combinesWithOrderDiscounts: dto.combinesWithOrderDiscounts ?? false,
-        combinesWithShippingDiscounts: dto.combinesWithShippingDiscounts ?? false,
+        combinesWithShippingDiscounts:
+          dto.combinesWithShippingDiscounts ?? false,
         createdAt: new Date(),
         createdBy,
       });
@@ -5869,31 +6170,56 @@ export class ShopifyService {
         });
       });
 
-      this.handleGraphQLErrors(response, 'data.discountCodeBxgyUpdate.userErrors');
+      this.handleGraphQLErrors(
+        response,
+        'data.discountCodeBxgyUpdate.userErrors',
+      );
 
       await this.shopifyDiscountModel.findOneAndUpdate(
         { shopifyId: shopifyGid },
         {
           ...(dto.title && { title: dto.title }),
           ...(dto.code && { code: dto.code.toUpperCase() }),
-          ...(dto.buyRequirementType && { buyRequirementType: dto.buyRequirementType }),
-          ...(dto.buyQuantityOrAmount != null && { buyQuantityOrAmount: dto.buyQuantityOrAmount }),
+          ...(dto.buyRequirementType && {
+            buyRequirementType: dto.buyRequirementType,
+          }),
+          ...(dto.buyQuantityOrAmount != null && {
+            buyQuantityOrAmount: dto.buyQuantityOrAmount,
+          }),
           ...(dto.buyProductScope && { buyProductScope: dto.buyProductScope }),
           ...(dto.buyProductIds && { buyProductIds: dto.buyProductIds }),
-          ...(dto.buyCollectionIds && { buyCollectionIds: dto.buyCollectionIds }),
+          ...(dto.buyCollectionIds && {
+            buyCollectionIds: dto.buyCollectionIds,
+          }),
           ...(dto.getQuantity != null && { getQuantity: dto.getQuantity }),
           ...(dto.getProductScope && { getProductScope: dto.getProductScope }),
           ...(dto.getProductIds && { getProductIds: dto.getProductIds }),
-          ...(dto.getCollectionIds && { getCollectionIds: dto.getCollectionIds }),
-          ...(dto.bxgyDiscountType && { bxgyDiscountType: dto.bxgyDiscountType }),
-          ...(dto.bxgyDiscountValue != null && { bxgyDiscountValue: dto.bxgyDiscountValue }),
+          ...(dto.getCollectionIds && {
+            getCollectionIds: dto.getCollectionIds,
+          }),
+          ...(dto.bxgyDiscountType && {
+            bxgyDiscountType: dto.bxgyDiscountType,
+          }),
+          ...(dto.bxgyDiscountValue != null && {
+            bxgyDiscountValue: dto.bxgyDiscountValue,
+          }),
           ...(dto.startsAt && { startsAt: new Date(dto.startsAt) }),
-          ...('endsAt' in dto && { endsAt: dto.endsAt ? new Date(dto.endsAt) : null }),
+          ...('endsAt' in dto && {
+            endsAt: dto.endsAt ? new Date(dto.endsAt) : null,
+          }),
           ...(dto.usageLimit != null && { usageLimit: dto.usageLimit }),
-          ...(dto.appliesOncePerCustomer != null && { appliesOncePerCustomer: dto.appliesOncePerCustomer }),
-          ...(dto.combinesWithProductDiscounts != null && { combinesWithProductDiscounts: dto.combinesWithProductDiscounts }),
-          ...(dto.combinesWithOrderDiscounts != null && { combinesWithOrderDiscounts: dto.combinesWithOrderDiscounts }),
-          ...(dto.combinesWithShippingDiscounts != null && { combinesWithShippingDiscounts: dto.combinesWithShippingDiscounts }),
+          ...(dto.appliesOncePerCustomer != null && {
+            appliesOncePerCustomer: dto.appliesOncePerCustomer,
+          }),
+          ...(dto.combinesWithProductDiscounts != null && {
+            combinesWithProductDiscounts: dto.combinesWithProductDiscounts,
+          }),
+          ...(dto.combinesWithOrderDiscounts != null && {
+            combinesWithOrderDiscounts: dto.combinesWithOrderDiscounts,
+          }),
+          ...(dto.combinesWithShippingDiscounts != null && {
+            combinesWithShippingDiscounts: dto.combinesWithShippingDiscounts,
+          }),
         },
       );
 
@@ -5909,13 +6235,19 @@ export class ShopifyService {
     }
   }
 
-  private buildAutomaticBxgyDiscountInput(dto: CreateAutomaticBxgyDiscountDto | UpdateAutomaticBxgyDiscountDto) {
+  private buildAutomaticBxgyDiscountInput(
+    dto: CreateAutomaticBxgyDiscountDto | UpdateAutomaticBxgyDiscountDto,
+  ) {
     const toProductGid = (id: string) =>
       id.startsWith('gid://') ? id : `gid://shopify/Product/${id}`;
     const toCollectionGid = (id: string) =>
       id.startsWith('gid://') ? id : `gid://shopify/Collection/${id}`;
 
-    const buildItems = (scope: string | undefined, productIds?: string[], collectionIds?: string[]) => {
+    const buildItems = (
+      scope: string | undefined,
+      productIds?: string[],
+      collectionIds?: string[],
+    ) => {
       if (scope === 'PRODUCTS' && productIds?.length) {
         return { products: { productsToAdd: productIds.map(toProductGid) } };
       } else if (scope === 'COLLECTIONS' && collectionIds?.length) {
@@ -5931,7 +6263,11 @@ export class ShopifyService {
     if ('endsAt' in dto) input.endsAt = dto.endsAt ?? null;
 
     if (dto.buyQuantityOrAmount != null) {
-      const buyItems = buildItems(dto.buyProductScope, dto.buyProductIds, dto.buyCollectionIds);
+      const buyItems = buildItems(
+        dto.buyProductScope,
+        dto.buyProductIds,
+        dto.buyCollectionIds,
+      );
       if (dto.buyRequirementType === BxgyBuyRequirementType.AMOUNT) {
         input.customerBuys = {
           value: { amount: String(dto.buyQuantityOrAmount) },
@@ -5946,14 +6282,29 @@ export class ShopifyService {
     }
 
     if (dto.getQuantity != null && dto.bxgyDiscountType) {
-      const getItems = buildItems(dto.getProductScope, dto.getProductIds, dto.getCollectionIds);
+      const getItems = buildItems(
+        dto.getProductScope,
+        dto.getProductIds,
+        dto.getCollectionIds,
+      );
       let effect: any;
       if (dto.bxgyDiscountType === BxgyDiscountType.FREE) {
         effect = { percentage: 1.0 };
-      } else if (dto.bxgyDiscountType === BxgyDiscountType.PERCENTAGE && dto.bxgyDiscountValue != null) {
+      } else if (
+        dto.bxgyDiscountType === BxgyDiscountType.PERCENTAGE &&
+        dto.bxgyDiscountValue != null
+      ) {
         effect = { percentage: dto.bxgyDiscountValue / 100 };
-      } else if (dto.bxgyDiscountType === BxgyDiscountType.AMOUNT && dto.bxgyDiscountValue != null) {
-        effect = { discountAmount: { amount: String(dto.bxgyDiscountValue), appliesOnEachItem: true } };
+      } else if (
+        dto.bxgyDiscountType === BxgyDiscountType.AMOUNT &&
+        dto.bxgyDiscountValue != null
+      ) {
+        effect = {
+          discountAmount: {
+            amount: String(dto.bxgyDiscountValue),
+            appliesOnEachItem: true,
+          },
+        };
       } else {
         effect = { percentage: 1.0 };
       }
@@ -5977,7 +6328,10 @@ export class ShopifyService {
     return input;
   }
 
-  async createAutomaticBxgyDiscount(dto: CreateAutomaticBxgyDiscountDto, createdBy?: string) {
+  async createAutomaticBxgyDiscount(
+    dto: CreateAutomaticBxgyDiscountDto,
+    createdBy?: string,
+  ) {
     const mutation = `
       mutation discountAutomaticBxgyCreate($automaticBxgyDiscount: DiscountAutomaticBxgyInput!) {
         discountAutomaticBxgyCreate(automaticBxgyDiscount: $automaticBxgyDiscount) {
@@ -6003,12 +6357,18 @@ export class ShopifyService {
       const input = this.buildAutomaticBxgyDiscountInput(dto);
       const response = await this.executeGraphQLRequest(async () => {
         const client = await this.getGraphQLClient();
-        return await client.request(mutation, { variables: { automaticBxgyDiscount: input } });
+        return await client.request(mutation, {
+          variables: { automaticBxgyDiscount: input },
+        });
       });
 
-      this.handleGraphQLErrors(response, 'data.discountAutomaticBxgyCreate.userErrors');
+      this.handleGraphQLErrors(
+        response,
+        'data.discountAutomaticBxgyCreate.userErrors',
+      );
 
-      const node = response.data.discountAutomaticBxgyCreate.automaticDiscountNode;
+      const node =
+        response.data.discountAutomaticBxgyCreate.automaticDiscountNode;
       const shopifyId = node.id;
 
       await this.shopifyDiscountModel.create({
@@ -6030,7 +6390,8 @@ export class ShopifyService {
         endsAt: dto.endsAt ? new Date(dto.endsAt) : undefined,
         combinesWithProductDiscounts: dto.combinesWithProductDiscounts ?? false,
         combinesWithOrderDiscounts: dto.combinesWithOrderDiscounts ?? false,
-        combinesWithShippingDiscounts: dto.combinesWithShippingDiscounts ?? false,
+        combinesWithShippingDiscounts:
+          dto.combinesWithShippingDiscounts ?? false,
         createdAt: new Date(),
         createdBy,
       });
@@ -6082,28 +6443,51 @@ export class ShopifyService {
         });
       });
 
-      this.handleGraphQLErrors(response, 'data.discountAutomaticBxgyUpdate.userErrors');
+      this.handleGraphQLErrors(
+        response,
+        'data.discountAutomaticBxgyUpdate.userErrors',
+      );
 
       await this.shopifyDiscountModel.findOneAndUpdate(
         { shopifyId: shopifyGid },
         {
           ...(dto.title && { title: dto.title }),
-          ...(dto.buyRequirementType && { buyRequirementType: dto.buyRequirementType }),
-          ...(dto.buyQuantityOrAmount != null && { buyQuantityOrAmount: dto.buyQuantityOrAmount }),
+          ...(dto.buyRequirementType && {
+            buyRequirementType: dto.buyRequirementType,
+          }),
+          ...(dto.buyQuantityOrAmount != null && {
+            buyQuantityOrAmount: dto.buyQuantityOrAmount,
+          }),
           ...(dto.buyProductScope && { buyProductScope: dto.buyProductScope }),
           ...(dto.buyProductIds && { buyProductIds: dto.buyProductIds }),
-          ...(dto.buyCollectionIds && { buyCollectionIds: dto.buyCollectionIds }),
+          ...(dto.buyCollectionIds && {
+            buyCollectionIds: dto.buyCollectionIds,
+          }),
           ...(dto.getQuantity != null && { getQuantity: dto.getQuantity }),
           ...(dto.getProductScope && { getProductScope: dto.getProductScope }),
           ...(dto.getProductIds && { getProductIds: dto.getProductIds }),
-          ...(dto.getCollectionIds && { getCollectionIds: dto.getCollectionIds }),
-          ...(dto.bxgyDiscountType && { bxgyDiscountType: dto.bxgyDiscountType }),
-          ...(dto.bxgyDiscountValue != null && { bxgyDiscountValue: dto.bxgyDiscountValue }),
+          ...(dto.getCollectionIds && {
+            getCollectionIds: dto.getCollectionIds,
+          }),
+          ...(dto.bxgyDiscountType && {
+            bxgyDiscountType: dto.bxgyDiscountType,
+          }),
+          ...(dto.bxgyDiscountValue != null && {
+            bxgyDiscountValue: dto.bxgyDiscountValue,
+          }),
           ...(dto.startsAt && { startsAt: new Date(dto.startsAt) }),
-          ...('endsAt' in dto && { endsAt: dto.endsAt ? new Date(dto.endsAt) : null }),
-          ...(dto.combinesWithProductDiscounts != null && { combinesWithProductDiscounts: dto.combinesWithProductDiscounts }),
-          ...(dto.combinesWithOrderDiscounts != null && { combinesWithOrderDiscounts: dto.combinesWithOrderDiscounts }),
-          ...(dto.combinesWithShippingDiscounts != null && { combinesWithShippingDiscounts: dto.combinesWithShippingDiscounts }),
+          ...('endsAt' in dto && {
+            endsAt: dto.endsAt ? new Date(dto.endsAt) : null,
+          }),
+          ...(dto.combinesWithProductDiscounts != null && {
+            combinesWithProductDiscounts: dto.combinesWithProductDiscounts,
+          }),
+          ...(dto.combinesWithOrderDiscounts != null && {
+            combinesWithOrderDiscounts: dto.combinesWithOrderDiscounts,
+          }),
+          ...(dto.combinesWithShippingDiscounts != null && {
+            combinesWithShippingDiscounts: dto.combinesWithShippingDiscounts,
+          }),
         },
       );
 
@@ -6113,24 +6497,38 @@ export class ShopifyService {
     } catch (error) {
       this.logError('Error updating automatic BXGY discount', error);
       throw new HttpException(
-        error?.message || 'Unable to update automatic BXGY discount in Shopify.',
+        error?.message ||
+          'Unable to update automatic BXGY discount in Shopify.',
         HttpStatus.INTERNAL_SERVER_ERROR,
       );
     }
   }
 
-  async createFreeShippingDiscount(dto: CreateFreeShippingDiscountDto, createdBy?: string) {
+  async createFreeShippingDiscount(
+    dto: CreateFreeShippingDiscountDto,
+    createdBy?: string,
+  ) {
     const isCode = dto.method === FreeShippingMethod.CODE;
 
     const minimumRequirement: any = {};
-    if (dto.minimumRequirementType && dto.minimumRequirementType !== DiscountMinimumRequirementType.NONE) {
-      if (dto.minimumRequirementType === DiscountMinimumRequirementType.SUBTOTAL) {
+    if (
+      dto.minimumRequirementType &&
+      dto.minimumRequirementType !== DiscountMinimumRequirementType.NONE
+    ) {
+      if (
+        dto.minimumRequirementType === DiscountMinimumRequirementType.SUBTOTAL
+      ) {
         minimumRequirement.subtotal = {
-          greaterThanOrEqualToSubtotal: dto.minimumRequirementValue?.toString() ?? '0',
+          greaterThanOrEqualToSubtotal:
+            dto.minimumRequirementValue?.toString() ?? '0',
         };
-      } else if (dto.minimumRequirementType === DiscountMinimumRequirementType.QUANTITY) {
+      } else if (
+        dto.minimumRequirementType === DiscountMinimumRequirementType.QUANTITY
+      ) {
         minimumRequirement.quantity = {
-          greaterThanOrEqualToQuantity: String(dto.minimumRequirementValue ?? 0),
+          greaterThanOrEqualToQuantity: String(
+            dto.minimumRequirementValue ?? 0,
+          ),
         };
       }
     }
@@ -6169,7 +6567,11 @@ export class ShopifyService {
         appliesOncePerCustomer: dto.appliesOncePerCustomer ?? false,
         customerSelection: { all: true },
         destination: { all: true },
-        combinesWith: { productDiscounts: false, orderDiscounts: false, shippingDiscounts: false },
+        combinesWith: {
+          productDiscounts: false,
+          orderDiscounts: false,
+          shippingDiscounts: false,
+        },
       };
 
       if (Object.keys(minimumRequirement).length > 0) {
@@ -6179,12 +6581,18 @@ export class ShopifyService {
       try {
         const response = await this.executeGraphQLRequest(async () => {
           const client = await this.getGraphQLClient();
-          return await client.request(mutation, { variables: { freeShippingCodeDiscount: input } });
+          return await client.request(mutation, {
+            variables: { freeShippingCodeDiscount: input },
+          });
         });
 
-        this.handleGraphQLErrors(response, 'data.discountCodeFreeShippingCreate.userErrors');
+        this.handleGraphQLErrors(
+          response,
+          'data.discountCodeFreeShippingCreate.userErrors',
+        );
 
-        const node = response.data.discountCodeFreeShippingCreate.codeDiscountNode;
+        const node =
+          response.data.discountCodeFreeShippingCreate.codeDiscountNode;
 
         await this.shopifyDiscountModel.create({
           shopifyId: node.id,
@@ -6193,8 +6601,9 @@ export class ShopifyService {
           discountKind: ShopifyDiscountKind.FREE_SHIPPING_CODE,
           startsAt: new Date(dto.startsAt),
           endsAt: dto.endsAt ? new Date(dto.endsAt) : undefined,
-          minimumRequirementType: (dto.minimumRequirementType as unknown as ShopifyDiscountMinimumRequirementType)
-            ?? ShopifyDiscountMinimumRequirementType.NONE,
+          minimumRequirementType:
+            (dto.minimumRequirementType as unknown as ShopifyDiscountMinimumRequirementType) ??
+            ShopifyDiscountMinimumRequirementType.NONE,
           minimumRequirementValue: dto.minimumRequirementValue,
           usageLimit: dto.usageLimit,
           appliesOncePerCustomer: dto.appliesOncePerCustomer ?? false,
@@ -6240,7 +6649,11 @@ export class ShopifyService {
         startsAt: dto.startsAt,
         endsAt: dto.endsAt ?? null,
         destination: { all: true },
-        combinesWith: { productDiscounts: false, orderDiscounts: false, shippingDiscounts: false },
+        combinesWith: {
+          productDiscounts: false,
+          orderDiscounts: false,
+          shippingDiscounts: false,
+        },
       };
 
       if (Object.keys(minimumRequirement).length > 0) {
@@ -6250,12 +6663,19 @@ export class ShopifyService {
       try {
         const response = await this.executeGraphQLRequest(async () => {
           const client = await this.getGraphQLClient();
-          return await client.request(mutation, { variables: { freeShippingAutomaticDiscount: input } });
+          return await client.request(mutation, {
+            variables: { freeShippingAutomaticDiscount: input },
+          });
         });
 
-        this.handleGraphQLErrors(response, 'data.discountAutomaticFreeShippingCreate.userErrors');
+        this.handleGraphQLErrors(
+          response,
+          'data.discountAutomaticFreeShippingCreate.userErrors',
+        );
 
-        const node = response.data.discountAutomaticFreeShippingCreate.automaticDiscountNode;
+        const node =
+          response.data.discountAutomaticFreeShippingCreate
+            .automaticDiscountNode;
 
         await this.shopifyDiscountModel.create({
           shopifyId: node.id,
@@ -6263,8 +6683,9 @@ export class ShopifyService {
           discountKind: ShopifyDiscountKind.FREE_SHIPPING_AUTOMATIC,
           startsAt: new Date(dto.startsAt),
           endsAt: dto.endsAt ? new Date(dto.endsAt) : undefined,
-          minimumRequirementType: (dto.minimumRequirementType as unknown as ShopifyDiscountMinimumRequirementType)
-            ?? ShopifyDiscountMinimumRequirementType.NONE,
+          minimumRequirementType:
+            (dto.minimumRequirementType as unknown as ShopifyDiscountMinimumRequirementType) ??
+            ShopifyDiscountMinimumRequirementType.NONE,
           minimumRequirementValue: dto.minimumRequirementValue,
           createdAt: new Date(),
           createdBy,
@@ -6272,7 +6693,10 @@ export class ShopifyService {
 
         await this.redisService.resetByPattern('shopify-discount-*');
 
-        return { shopifyId: node.id, automaticDiscount: node.automaticDiscount };
+        return {
+          shopifyId: node.id,
+          automaticDiscount: node.automaticDiscount,
+        };
       } catch (error) {
         this.logError('Error creating automatic free shipping discount', error);
         throw new HttpException(
@@ -6323,19 +6747,44 @@ export class ShopifyService {
       }
     `;
 
-    const shopifyGid = dto.id.includes('gid://') ? dto.id : `gid://shopify/DiscountCodeNode/${dto.id}`;
+    const shopifyGid = dto.id.includes('gid://')
+      ? dto.id
+      : `gid://shopify/DiscountCodeNode/${dto.id}`;
     const isAutomatic = shopifyGid.includes('DiscountAutomaticNode');
     const numericId = shopifyGid.split('/').pop() ?? dto.id;
 
     const buildMinimumRequirement = () => {
-      if (dto.minimumRequirementType && dto.minimumRequirementType !== DiscountMinimumRequirementType.NONE) {
-        if (dto.minimumRequirementType === DiscountMinimumRequirementType.SUBTOTAL) {
-          return { subtotal: { greaterThanOrEqualToSubtotal: dto.minimumRequirementValue?.toString() ?? '0' } };
-        } else if (dto.minimumRequirementType === DiscountMinimumRequirementType.QUANTITY) {
-          return { quantity: { greaterThanOrEqualToQuantity: String(dto.minimumRequirementValue ?? 0) } };
+      if (
+        dto.minimumRequirementType &&
+        dto.minimumRequirementType !== DiscountMinimumRequirementType.NONE
+      ) {
+        if (
+          dto.minimumRequirementType === DiscountMinimumRequirementType.SUBTOTAL
+        ) {
+          return {
+            subtotal: {
+              greaterThanOrEqualToSubtotal:
+                dto.minimumRequirementValue?.toString() ?? '0',
+            },
+          };
+        } else if (
+          dto.minimumRequirementType === DiscountMinimumRequirementType.QUANTITY
+        ) {
+          return {
+            quantity: {
+              greaterThanOrEqualToQuantity: String(
+                dto.minimumRequirementValue ?? 0,
+              ),
+            },
+          };
         }
-      } else if (dto.minimumRequirementType === DiscountMinimumRequirementType.NONE) {
-        return { subtotal: { greaterThanOrEqualToSubtotal: null }, quantity: { greaterThanOrEqualToQuantity: null } };
+      } else if (
+        dto.minimumRequirementType === DiscountMinimumRequirementType.NONE
+      ) {
+        return {
+          subtotal: { greaterThanOrEqualToSubtotal: null },
+          quantity: { greaterThanOrEqualToQuantity: null },
+        };
       }
       return undefined;
     };
@@ -6345,7 +6794,11 @@ export class ShopifyService {
         const shopifyAutomaticGid = shopifyGid;
         const input: any = {
           destination: { all: true },
-          combinesWith: { productDiscounts: false, orderDiscounts: false, shippingDiscounts: false },
+          combinesWith: {
+            productDiscounts: false,
+            orderDiscounts: false,
+            shippingDiscounts: false,
+          },
         };
         if (dto.title) input.title = dto.title;
         if (dto.startsAt) input.startsAt = dto.startsAt;
@@ -6355,31 +6808,48 @@ export class ShopifyService {
 
         const response = await this.executeGraphQLRequest(async () => {
           const client = await this.getGraphQLClient();
-          return await client.request(automaticMutation, { variables: { id: shopifyAutomaticGid, freeShippingAutomaticDiscount: input } });
+          return await client.request(automaticMutation, {
+            variables: {
+              id: shopifyAutomaticGid,
+              freeShippingAutomaticDiscount: input,
+            },
+          });
         });
 
-        this.handleGraphQLErrors(response, 'data.discountAutomaticFreeShippingUpdate.userErrors');
+        this.handleGraphQLErrors(
+          response,
+          'data.discountAutomaticFreeShippingUpdate.userErrors',
+        );
 
         await this.shopifyDiscountModel.findOneAndUpdate(
           { shopifyId: shopifyGid },
           {
             ...(dto.title && { title: dto.title }),
             ...(dto.startsAt && { startsAt: new Date(dto.startsAt) }),
-            ...('endsAt' in dto && { endsAt: dto.endsAt ? new Date(dto.endsAt) : null }),
-            minimumRequirementType: dto.minimumRequirementType ?? ShopifyDiscountMinimumRequirementType.NONE,
+            ...('endsAt' in dto && {
+              endsAt: dto.endsAt ? new Date(dto.endsAt) : null,
+            }),
+            minimumRequirementType:
+              dto.minimumRequirementType ??
+              ShopifyDiscountMinimumRequirementType.NONE,
             minimumRequirementValue: dto.minimumRequirementValue,
           },
         );
 
         await this.redisService.resetByPattern('shopify-discount-*');
-        return response.data.discountAutomaticFreeShippingUpdate.automaticDiscountNode;
+        return response.data.discountAutomaticFreeShippingUpdate
+          .automaticDiscountNode;
       } else {
         const shopifyCodeGid = `gid://shopify/DiscountCodeFreeShipping/${numericId}`;
         const shopifyNodeGid = `gid://shopify/DiscountCodeNode/${numericId}`;
         const input: any = {
           customerSelection: { all: true },
           destination: { all: true },
-          combinesWith: { productDiscounts: false, orderDiscounts: false, shippingDiscounts: false },
+          combinesWith: {
+            productDiscounts: false,
+            orderDiscounts: false,
+            shippingDiscounts: false,
+          },
         };
         if (dto.title) input.title = dto.title;
         if (dto.code) input.code = dto.code.toUpperCase();
@@ -6392,10 +6862,15 @@ export class ShopifyService {
 
         const response = await this.executeGraphQLRequest(async () => {
           const client = await this.getGraphQLClient();
-          return await client.request(codeMutation, { variables: { id: shopifyCodeGid, freeShippingCodeDiscount: input } });
+          return await client.request(codeMutation, {
+            variables: { id: shopifyCodeGid, freeShippingCodeDiscount: input },
+          });
         });
 
-        this.handleGraphQLErrors(response, 'data.discountCodeFreeShippingUpdate.userErrors');
+        this.handleGraphQLErrors(
+          response,
+          'data.discountCodeFreeShippingUpdate.userErrors',
+        );
 
         await this.shopifyDiscountModel.findOneAndUpdate(
           { shopifyId: shopifyNodeGid },
@@ -6403,8 +6878,12 @@ export class ShopifyService {
             ...(dto.title && { title: dto.title }),
             ...(dto.code && { code: dto.code.toUpperCase() }),
             ...(dto.startsAt && { startsAt: new Date(dto.startsAt) }),
-            ...('endsAt' in dto && { endsAt: dto.endsAt ? new Date(dto.endsAt) : null }),
-            minimumRequirementType: dto.minimumRequirementType ?? ShopifyDiscountMinimumRequirementType.NONE,
+            ...('endsAt' in dto && {
+              endsAt: dto.endsAt ? new Date(dto.endsAt) : null,
+            }),
+            minimumRequirementType:
+              dto.minimumRequirementType ??
+              ShopifyDiscountMinimumRequirementType.NONE,
             minimumRequirementValue: dto.minimumRequirementValue,
             usageLimit: dto.usageLimit,
             appliesOncePerCustomer: dto.appliesOncePerCustomer ?? false,
@@ -6466,12 +6945,16 @@ export class ShopifyService {
 
       const response = await this.executeGraphQLRequest(async () => {
         const client = await this.getGraphQLClient();
-        return await client.request(mutation, { variables: { id: shopifyGid } });
+        return await client.request(mutation, {
+          variables: { id: shopifyGid },
+        });
       });
 
       this.handleGraphQLErrors(response, errPath);
 
-      await this.shopifyDiscountModel.findOneAndDelete({ shopifyId: shopifyGid });
+      await this.shopifyDiscountModel.findOneAndDelete({
+        shopifyId: shopifyGid,
+      });
       await this.redisService.resetByPattern('shopify-discount-*');
 
       return { deleted: true, id: shopifyGid };
