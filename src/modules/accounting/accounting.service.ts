@@ -38,6 +38,7 @@ import { AppWebSocketGateway } from '../websocket/websocket.gateway';
 import { dateRanges } from './../../utils/dateRanges';
 import { ActivityService } from './../activity/activity.service';
 import { AssetService } from './../asset/asset.service';
+import { formatBackInStockPrice } from './../back-in-stock/back-in-stock-price';
 import { BackInStockService } from './../back-in-stock/back-in-stock.service';
 import { MailType } from './../mail/mail.schema';
 import { MailService } from './../mail/mail.service';
@@ -2501,6 +2502,13 @@ export class AccountingService {
         return;
       }
 
+      // The price stored on the subscription is the one the customer saw when
+      // signing up and can be months old, so show the current Shopify price.
+      // Without one the template leaves the price line out.
+      const currentPrice = formatBackInStockPrice(
+        shopifyProduct?.variants?.edges?.[0]?.node?.price,
+      );
+
       const subscriptions =
         await this.backInStockService.getActiveSubscriptionsByVariant(
           variantId,
@@ -2523,7 +2531,7 @@ export class AccountingService {
               supportEmail:
                 process.env.DEFAULT_FROM_EMAIL || 'info@davinciboardgame.com',
               variantTitle: subscription.variantTitle,
-              price: subscription.variantPrice,
+              price: currentPrice,
               productImage:
                 shopifyProduct?.featuredImage?.url || menuItem?.imageUrl,
             },
