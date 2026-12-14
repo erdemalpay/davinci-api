@@ -435,6 +435,9 @@ export class AppWebSocketGateway {
         location: stock.location,
         quantity: stock.quantity,
         revision: stock.revision ?? 0,
+        // The panel replaces the row with this, so keep the depot's date.
+        outOfStockSince: stock.outOfStockSince,
+        outOfStockSinceIsLowerBound: stock.outOfStockSinceIsLowerBound,
       })),
     });
   }

@@ -2,7 +2,9 @@ import { Injectable, Logger, OnApplicationBootstrap } from '@nestjs/common';
 import { InjectModel } from '@nestjs/mongoose';
 import { Cron } from '@nestjs/schedule';
 import { Model } from 'mongoose';
-import { AppWebSocketGateway } from '../websocket/websocket.gateway';
+import { RedisKeys } from '../redis/redis.dto';
+import { RedisService } from '../redis/redis.service';
+import { GAME_BATCH_DEPOT_LOCATION } from './gameBatches';
 import { ProductStockHistory } from './productStockHistory.schema';
 import { Stock } from './stock.schema';
 import {
@@ -12,6 +14,11 @@ import {
 
 // Stock history in production starts on 2024-08-20.
 const HISTORY_START = new Date('2024-08-20T00:00:00.000Z');
+
+// Only the depot's column is shown in the panel. Every stock row goes out in
+// the full stock list, so dates on the other locations' ~22k rows made that
+// list 2 MB larger for nothing.
+const DEPOT_LOCATION = GAME_BATCH_DEPOT_LOCATION;
 
 /**
  * Keeps Stock.outOfStockSince in step with quantity, so the panel can show
@@ -29,7 +36,7 @@ export class StockOutOfStockService implements OnApplicationBootstrap {
     @InjectModel(Stock.name) private readonly stockModel: Model<Stock>,
     @InjectModel(ProductStockHistory.name)
     private readonly productStockHistoryModel: Model<ProductStockHistory>,
-    private readonly websocketGateway: AppWebSocketGateway,
+    private readonly redisService: RedisService,
   ) {}
 
   onApplicationBootstrap() {
@@ -55,7 +62,13 @@ export class StockOutOfStockService implements OnApplicationBootstrap {
     const startedAt = new Date();
 
     const cleared = await this.stockModel.updateMany(
-      { quantity: { $gt: 0 }, outOfStockSince: { $exists: true } },
+      {
+        outOfStockSince: { $exists: true },
+        $or: [
+          { quantity: { $gt: 0 } },
+          { location: { $ne: DEPOT_LOCATION } },
+        ],
+      },
       { $unset: { outOfStockSince: 1, outOfStockSinceIsLowerBound: 1 } },
     );
 
@@ -63,7 +76,11 @@ export class StockOutOfStockService implements OnApplicationBootstrap {
     // the last run (it may have come in and sold out again in between).
     const missing = await this.stockModel
       .find(
-        { quantity: { $lte: 0 }, outOfStockSince: { $exists: false } },
+        {
+          location: DEPOT_LOCATION,
+          quantity: { $lte: 0 },
+          outOfStockSince: { $exists: false },
+        },
         { product: 1, location: 1 },
       )
       .lean();
@@ -109,19 +126,23 @@ export class StockOutOfStockService implements OnApplicationBootstrap {
       this.logger.log(
         `Out-of-stock dates: ${updated} set, ${cleared.modifiedCount} cleared`,
       );
-      await this.websocketGateway.emitStockChanged();
+      // No stockChanged event: without the changed rows it makes every open
+      // panel reload the whole stock list, which took production down on
+      // 2026-12-14. The dates show up on the panel's next load of the list.
+      await this.redisService.reset(RedisKeys.AccountingStocks);
     }
   }
 
   private async findOutOfStockRowsChangedSince(since: Date) {
     const changed = await this.productStockHistoryModel.aggregate([
-      { $match: { createdAt: { $gte: since } } },
+      { $match: { createdAt: { $gte: since }, location: DEPOT_LOCATION } },
       { $group: { _id: { product: '$product', location: '$location' } } },
     ]);
     if (changed.length === 0) return [];
     return this.stockModel
       .find(
         {
+          location: DEPOT_LOCATION,
           quantity: { $lte: 0 },
           $or: changed.map((c) => ({
             product: c._id.product,
@@ -138,7 +159,12 @@ export class StockOutOfStockService implements OnApplicationBootstrap {
     for (let i = 0; i < products.length; i += 2000) {
       const groups = await this.productStockHistoryModel.aggregate(
         [
-          { $match: { product: { $in: products.slice(i, i + 2000) } } },
+          {
+            $match: {
+              product: { $in: products.slice(i, i + 2000) },
+              location: DEPOT_LOCATION,
+            },
+          },
           {
             $group: {
               _id: { product: '$product', location: '$location' },
