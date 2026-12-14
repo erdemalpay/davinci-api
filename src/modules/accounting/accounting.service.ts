@@ -39,6 +39,7 @@ import { dateRanges } from './../../utils/dateRanges';
 import { ActivityService } from './../activity/activity.service';
 import { AssetService } from './../asset/asset.service';
 import { formatBackInStockPrice } from './../back-in-stock/back-in-stock-price';
+import { backInStockProductUrl } from './../back-in-stock/back-in-stock-url';
 import { BackInStockService } from './../back-in-stock/back-in-stock.service';
 import { MailType } from './../mail/mail.schema';
 import { MailService } from './../mail/mail.service';
@@ -2527,7 +2528,10 @@ export class AccountingService {
               productName:
                 subscription.productTitle || menuItem?.name || 'Ürün',
               email: subscription.email,
-              productUrl: `https://${subscription.shop}${subscription.productUrl}`,
+              productUrl: backInStockProductUrl(
+                subscription.shop,
+                subscription.productUrl,
+              ),
               supportEmail:
                 process.env.DEFAULT_FROM_EMAIL || 'info@davinciboardgame.com',
               variantTitle: subscription.variantTitle,
