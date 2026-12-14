@@ -22,6 +22,16 @@ export class Stock extends Document {
   // the latest value when stock events arrive out of order.
   @Prop({ type: Number, default: 0 })
   revision: number;
+
+  // When quantity last dropped to 0 or below; unset while in stock. Kept by
+  // StockOutOfStockService from the stock history.
+  @Prop({ type: Date })
+  outOfStockSince?: Date;
+
+  // True when the history does not show the drop itself, so outOfStockSince
+  // is only "at least since" (the first history record we have).
+  @Prop({ type: Boolean })
+  outOfStockSinceIsLowerBound?: boolean;
 }
 
 export const StockSchema = SchemaFactory.createForClass(Stock);
