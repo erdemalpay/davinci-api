@@ -41,6 +41,7 @@ import {
   ProductStockHistorySchema,
 } from './productStockHistory.schema';
 import { Service, ServiceSchema } from './service.schema';
+import { StockOutOfStockService } from './stock-out-of-stock.service';
 import { Stock, StockSchema } from './stock.schema';
 import { Vendor, VendorSchema } from './vendor.schema';
 
@@ -88,7 +89,7 @@ const mongooseModule = MongooseModule.forFeatureAsync([
     forwardRef(() => MenuModule),
     InventoryModule,
   ],
-  providers: [AccountingService],
+  providers: [AccountingService, StockOutOfStockService],
   exports: [AccountingService],
   controllers: [AccountingController],
 })
