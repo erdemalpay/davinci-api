@@ -26,9 +26,9 @@ export class StockOutOfStockService implements OnApplicationBootstrap {
   private running = false;
 
   constructor(
-    @InjectModel(Stock.name) private stockModel: Model<Stock>,
+    @InjectModel(Stock.name) private readonly stockModel: Model<Stock>,
     @InjectModel(ProductStockHistory.name)
-    private productStockHistoryModel: Model<ProductStockHistory>,
+    private readonly productStockHistoryModel: Model<ProductStockHistory>,
     private readonly websocketGateway: AppWebSocketGateway,
   ) {}
 
@@ -109,7 +109,7 @@ export class StockOutOfStockService implements OnApplicationBootstrap {
       this.logger.log(
         `Out-of-stock dates: ${updated} set, ${cleared.modifiedCount} cleared`,
       );
-      this.websocketGateway.emitStockChanged();
+      await this.websocketGateway.emitStockChanged();
     }
   }
 
