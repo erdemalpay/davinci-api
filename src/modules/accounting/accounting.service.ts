@@ -2083,7 +2083,16 @@ export class AccountingService {
     }
 
     try {
-      const stocks = await this.stockModel.find();
+      // Silinmiş ürünlerin boş stok satırları listelenmez; miktarı olanlar görünmeye devam eder
+      const deletedProductIds = await this.productModel.distinct('_id', {
+        deleted: true,
+      });
+      const stocks = await this.stockModel.find({
+        $or: [
+          { product: { $nin: deletedProductIds } },
+          { quantity: { $ne: 0 } },
+        ],
+      });
       if (stocks.length > 0) {
         await this.redisService.set(RedisKeys.AccountingStocks, stocks);
       }
