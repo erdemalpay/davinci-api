@@ -143,11 +143,47 @@ export class LocationService {
     if (updates?.type) {
       delete updates.type;
     }
+    if (updates?.isArchived === true) {
+      await this.assertCanBeArchived(id);
+    }
     const location = await this.locationModel.findByIdAndUpdate(id, updates, {
       new: true,
     });
     this.websocketGateway.emitLocationChanged();
     return location;
+  }
+
+  // Archived locations disappear from the pickers, so stock left in one would
+  // be stranded there. Stores and online are never archived.
+  private async assertCanBeArchived(id: number) {
+    const location = await this.locationModel.findById(id);
+    if (!location) {
+      throw new HttpException('Location not found', HttpStatus.NOT_FOUND);
+    }
+    if (location.type.some((type) => type !== 2)) {
+      throw new HttpException(
+        'Only stock locations can be archived',
+        HttpStatus.BAD_REQUEST,
+      );
+    }
+    const stockLeft = await this.locationModel.db
+      .collection('stocks')
+      .findOne({ location: Number(id), quantity: { $ne: 0 } });
+    if (stockLeft) {
+      throw new HttpException(
+        'Location still has stock, transfer it before archiving',
+        HttpStatus.BAD_REQUEST,
+      );
+    }
+    const usedAsFallback = await this.locationModel.exists({
+      fallbackStockLocation: Number(id),
+    });
+    if (usedAsFallback) {
+      throw new HttpException(
+        'Location is the fallback of another location',
+        HttpStatus.BAD_REQUEST,
+      );
+    }
   }
 
   async updateLocationOrder(id: number, newOrder: number) {
