@@ -734,6 +734,7 @@ export class ShopifyService {
             edges {
               node {
                 id
+                price
               }
             }
           }
