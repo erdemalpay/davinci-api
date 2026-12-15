@@ -70,6 +70,12 @@ export class Location extends Document {
   @Prop({ required: false, type: Boolean, default: true })
   isVisibleInOrder: boolean;
 
+  @Prop({ required: false, type: Boolean, default: true })
+  isVisibleInStockByLocation: boolean;
+
+  @Prop({ required: false, type: Boolean, default: false })
+  isArchived: boolean;
+
   @Prop([LocationShift])
   shifts: LocationShift[];
 
