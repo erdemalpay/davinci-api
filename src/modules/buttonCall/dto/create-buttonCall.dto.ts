@@ -2,6 +2,7 @@ import { ApiProperty } from '@nestjs/swagger';
 import {
   IsBoolean,
   IsEnum,
+  IsIn,
   IsNotEmpty,
   IsNumber,
   IsOptional,
@@ -103,6 +104,43 @@ export class ChangeGmCallRequestDto {
   @IsOptional()
   @IsNumber()
   readonly game?: number;
+}
+
+export enum TableNoticeActionEnum {
+  SHOWN = 'SHOWN',
+  CLOSED = 'CLOSED',
+  CANCELLED = 'CANCELLED',
+  // Recorded by the API when the table changes the request.
+  CHANGED = 'CHANGED',
+}
+
+// The table's screen reports what it did with the "nobody can explain this
+// game" message.
+export class TableNoticeDto {
+  // Identify the table so a call id alone can't touch someone else's call.
+  @ApiProperty()
+  @IsNotEmpty()
+  @IsNumber()
+  readonly location: number;
+
+  @ApiProperty()
+  @IsNotEmpty()
+  @IsString()
+  readonly tableName: string;
+
+  @ApiProperty({
+    enum: [
+      TableNoticeActionEnum.SHOWN,
+      TableNoticeActionEnum.CLOSED,
+      TableNoticeActionEnum.CANCELLED,
+    ],
+  })
+  @IsIn([
+    TableNoticeActionEnum.SHOWN,
+    TableNoticeActionEnum.CLOSED,
+    TableNoticeActionEnum.CANCELLED,
+  ])
+  readonly action: TableNoticeActionEnum;
 }
 
 export enum DeclineReasonEnum {
