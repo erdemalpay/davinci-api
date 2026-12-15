@@ -5,6 +5,8 @@ import {
   MiddlemanRecord,
   MiddlemanShare,
   middlemanRatio,
+  MIDDLEMAN_GAME_WEIGHT_MAX,
+  middlemanGameWeight,
   pickPlannedMiddleman,
 } from './buttonCall.assignment';
 
@@ -240,10 +242,39 @@ describe('pickPlannedMiddleman', () => {
     expect(pickPlannedMiddleman(['more', 'less'], shares)).toBe('less');
   });
 
+  it('spares someone who knows many more games than the others', () => {
+    const shares = new Map([
+      // 10% and 12%: without the weight the expert would be picked.
+      ['expert', shareOf(4 * HOUR, 40 * HOUR)],
+      ['other', shareOf(6 * HOUR, 50 * HOUR)],
+    ]);
+    const games = new Map([
+      ['expert', 400],
+      ['other', 200],
+    ]);
+
+    expect(pickPlannedMiddleman(['expert', 'other'], shares)).toBe('expert');
+    // Average 300: the expert's 10% counts as 13.3%.
+    expect(pickPlannedMiddleman(['expert', 'other'], shares, games)).toBe(
+      'other',
+    );
+  });
+
+  it('weighs at most 1.5 and never below 1', () => {
+    expect(middlemanGameWeight(439, 208)).toBe(MIDDLEMAN_GAME_WEIGHT_MAX);
+    expect(middlemanGameWeight(260, 208)).toBeCloseTo(1.25);
+    expect(middlemanGameWeight(80, 208)).toBe(1);
+    expect(middlemanGameWeight(80, 0)).toBe(1);
+  });
+
   it('picks randomly among a full tie', () => {
     const shares = new Map<string, MiddlemanShare>();
 
-    expect(pickPlannedMiddleman(['a', 'b', 'c'], shares, () => 0)).toBe('a');
-    expect(pickPlannedMiddleman(['a', 'b', 'c'], shares, () => 0.99)).toBe('c');
+    expect(
+      pickPlannedMiddleman(['a', 'b', 'c'], shares, new Map(), () => 0),
+    ).toBe('a');
+    expect(
+      pickPlannedMiddleman(['a', 'b', 'c'], shares, new Map(), () => 0.99),
+    ).toBe('c');
   });
 });

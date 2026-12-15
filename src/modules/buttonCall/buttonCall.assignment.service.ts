@@ -15,6 +15,10 @@ import {
   STAFF_AVAILABILITY_CHANGED,
 } from '../../lib/events';
 import { BreakTypeEnum } from '../break/break.dto';
+import {
+  breakWarningRequired,
+  findBreakShortage,
+} from '../break/break.shortage';
 import { Break } from '../break/break.schema';
 import { Gameplay } from '../gameplay/gameplay.schema';
 import { GameplayTime } from '../gameplaytime/gameplaytime.schema';
@@ -75,6 +79,8 @@ import {
   ButtonCallTypeEnum,
   CallReportQueryDto,
   ChangeGmCallRequestDto,
+  TableNoticeActionEnum,
+  TableNoticeDto,
   DeclineButtonCallDto,
   DeclineReasonEnum,
   GameAvailabilityStatus,
@@ -93,7 +99,8 @@ import { breakStartLockKey, withKeyedLock } from 'src/utils/keyedLock';
 //
 // The day's middleman is planned at the start of the day: of the game
 // masters and game managers working between 14:00 and 22:00, whoever was
-// the middleman on the fewest days this month. From 14:00, while at least
+// the middleman for the smallest share of their time worked lately, those
+// who know many more games than the others spared (pickPlannedMiddleman). From 14:00, while at least
 // two of them are in the cafe, the system makes them the middleman once
 // the waiting calls are assigned; while they aren't there yet or are busy,
 // the first one left free stands in. Someone who takes the role themselves
@@ -913,14 +920,18 @@ export class ButtonCallAssignmentService {
         active: true,
         role: { $in: [RoleEnum.GAMEMASTER, RoleEnum.GAMEMANAGER] },
       })
-      .select('_id')
+      .select('_id userGames.game')
       .lean();
     const candidates = pool
       .map((u) => u._id as string)
       .filter((id) => working(id));
+    const knownGames = new Map(
+      pool.map((u) => [u._id as string, u.userGames?.length ?? 0]),
+    );
     const picked = pickPlannedMiddleman(
       candidates,
       await this.findRecentMiddlemanShares(date),
+      knownGames,
     );
     if (!picked) return undefined;
     await setMiddlemanPlan(this.middlemanPlanModel, {
@@ -1329,6 +1340,39 @@ export class ButtonCallAssignmentService {
         'Select the game the table needs help with',
       );
     }
+    // Declining to go on a break: the same check as the Busy button, before
+    // the call is let go, so the panel can ask and retry.
+    if (
+      BUSY_STATE_FOR_DECLINE[dto.reason] === BreakTypeEnum.BREAK &&
+      !dto.breakWarningConfirmed
+    ) {
+      const date = today();
+      const alreadyBusy = await this.breakModel.exists({
+        user: user._id,
+        date,
+        finishHour: { $exists: false },
+      });
+      const shortage =
+        !alreadyBusy &&
+        (await findBreakShortage(
+          {
+            shiftModel: this.shiftModel,
+            breakModel: this.breakModel,
+            visitModel: this.visitModel,
+            findUsers: async (ids) =>
+              this.userModel
+                .find({ _id: { $in: ids } })
+                .select('name role')
+                .lean(),
+          },
+          user._id,
+          call.location,
+          date,
+        ));
+      if (shortage) {
+        throw breakWarningRequired(shortage);
+      }
+    }
     const declined = await this.buttonCallModel.findOneAndUpdate(
       { _id: callId, assignedTo: user._id, finishHour: { $exists: false } },
       {
@@ -1474,6 +1518,14 @@ export class ButtonCallAssignmentService {
           explainerUnavailable: '',
           ...(dto.game === undefined && { game: '' }),
         },
+        $push: {
+          tableNotices: {
+            action: TableNoticeActionEnum.CHANGED,
+            hour: nowHour(),
+            gmCallReason: dto.gmCallReason,
+            ...(dto.game !== undefined && { game: dto.game }),
+          },
+        },
       },
       { new: true },
     );
@@ -1485,6 +1537,33 @@ export class ButtonCallAssignmentService {
       ButtonCallActionEnum.ASSIGN,
     );
     return (await this.assign(callId)) ?? changed;
+  }
+
+  // The table's screen showed the "nobody can explain this game" message,
+  // or the table closed it or cancelled the call from it. Kept on the call
+  // so we can tell later whether the table saw it.
+  async recordTableNotice(
+    callId: number,
+    dto: TableNoticeDto,
+  ): Promise<ButtonCall> {
+    const call = await this.buttonCallModel.findOneAndUpdate(
+      {
+        _id: callId,
+        location: dto.location,
+        tableName: dto.tableName,
+        type: ButtonCallTypeEnum.GAMEMASTERCALL,
+      },
+      { $push: { tableNotices: { action: dto.action, hour: nowHour() } } },
+      { new: true },
+    );
+    if (!call) {
+      throw new NotFoundException('Call not found');
+    }
+    this.websocketGateway.emitButtonCallChanged(
+      call,
+      ButtonCallActionEnum.ASSIGN,
+    );
+    return call;
   }
 
   async claim(user: User, callId: number): Promise<ButtonCall> {

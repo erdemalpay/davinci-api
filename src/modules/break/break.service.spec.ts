@@ -64,7 +64,12 @@ describe('BreakService.create', () => {
       breakModel as never,
       { emitBreakChanged: jest.fn() } as never,
       { findLocationById: jest.fn(async () => null) } as never,
-      { findById: jest.fn(async () => null) } as never,
+      {
+        findById: jest.fn(async () => null),
+        findUsersByIds: jest.fn(async (ids: string[]) =>
+          ids.map((id) => ({ _id: id, role: { _id: id === 'kasa' ? 12 : 2 } })),
+        ),
+      } as never,
       { addActivity: jest.fn() } as never,
       notificationService as never,
       { emit: jest.fn() } as never,
@@ -156,7 +161,12 @@ describe('BreakService concurrent break warning', () => {
       breakModel as never,
       { emitBreakChanged: jest.fn() } as never,
       { findLocationById: jest.fn(async () => null) } as never,
-      { findById: jest.fn(async () => null) } as never,
+      {
+        findById: jest.fn(async () => null),
+        findUsersByIds: jest.fn(async (ids: string[]) =>
+          ids.map((id) => ({ _id: id, role: { _id: id === 'kasa' ? 12 : 2 } })),
+        ),
+      } as never,
       { addActivity: jest.fn() } as never,
       notificationService as never,
       { emit: jest.fn() } as never,
@@ -172,7 +182,7 @@ describe('BreakService concurrent break warning', () => {
         ),
       } as never,
     );
-    return { service, notificationService };
+    return { service, notificationService, breakModel };
   }
 
   it('warns with fewer than 4 in the cafe and someone else on a break', async () => {
@@ -181,7 +191,7 @@ describe('BreakService concurrent break warning', () => {
       ['ali', 'ayse', 'mert'],
     );
 
-    await service.create(dto as never);
+    await service.create({ ...dto, breakWarningConfirmed: true } as never);
 
     expect(notificationService.createNotification).toHaveBeenCalled();
   });
@@ -203,9 +213,27 @@ describe('BreakService concurrent break warning', () => {
       ['ali', 'ayse', 'mert', 'can'],
     );
 
-    await service.create(dto as never);
+    await service.create({ ...dto, breakWarningConfirmed: true } as never);
 
     expect(notificationService.createNotification).toHaveBeenCalled();
+  });
+
+  it('does not start the break until the warning is confirmed', async () => {
+    const { service, notificationService, breakModel } = build(
+      ['ayse', 'mert'],
+      ['ali', 'ayse', 'mert', 'can'],
+    );
+
+    await expect(service.create(dto as never)).rejects.toMatchObject({
+      status: 409,
+      response: {
+        code: 'BREAK_WARNING_REQUIRED',
+        warning: 'othersOnBreak',
+        othersOnBreak: ['ayse', 'mert'],
+      },
+    });
+    expect(breakModel.create).not.toHaveBeenCalled();
+    expect(notificationService.createNotification).not.toHaveBeenCalled();
   });
 
   it('leaves people outside operation out', async () => {
@@ -219,6 +247,18 @@ describe('BreakService concurrent break warning', () => {
     await service.create(dto as never);
 
     expect(notificationService.createNotification).not.toHaveBeenCalled();
+  });
+
+  it('does not count the kasa account as someone in the cafe', async () => {
+    // Without kasa only 3 people are in: one other on a break is too many.
+    const { service, notificationService } = build(
+      ['ayse'],
+      ['ali', 'ayse', 'mert', 'kasa'],
+    );
+
+    await service.create({ ...dto, breakWarningConfirmed: true } as never);
+
+    expect(notificationService.createNotification).toHaveBeenCalled();
   });
 
   it('warns for a break started by declining a call', async () => {
@@ -263,7 +303,10 @@ describe('BreakService break warning confirmation activity', () => {
       breakModel as never,
       { emitBreakChanged: jest.fn() } as never,
       { findLocationById: jest.fn(async () => null) } as never,
-      { findById: jest.fn(async (id: string) => ({ _id: id })) } as never,
+      {
+        findById: jest.fn(async (id: string) => ({ _id: id })),
+        findUsersByIds: jest.fn(async () => []),
+      } as never,
       activityService as never,
       {
         findAllEventNotifications: jest.fn(async () => []),

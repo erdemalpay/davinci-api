@@ -19,6 +19,7 @@ import { ButtonCallService } from './buttonCall.service';
 import { CloseButtonCallDto } from './dto/close-buttonCall.dto';
 import {
   ChangeGmCallRequestDto,
+  TableNoticeDto,
   CheckGameAvailabilityDto,
   CreateButtonCallDto,
   DeclineButtonCallDto,
@@ -157,6 +158,14 @@ export class ButtonCallController {
       await this.unmetExplanationRequestService.linkWaitingCall(call);
     }
     return call;
+  }
+
+  // The table's screen reports what it did with the "nobody can explain
+  // this game" message.
+  @Public()
+  @Post('/:id/table-notice')
+  recordTableNotice(@Param('id') id: number, @Body() dto: TableNoticeDto) {
+    return this.buttonCallAssignmentService.recordTableNotice(Number(id), dto);
   }
 
   @Get('/unmet-explanation-requests')

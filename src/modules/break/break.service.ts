@@ -36,9 +36,8 @@ import {
   UpdateBreakDto,
 } from './break.dto';
 import { Break } from './break.schema';
-import { isConcurrentBreak } from './break.warning';
+import { breakWarningRequired, findBreakShortage } from './break.shortage';
 import { Shift } from '../shift/shift.schema';
-import { VisitStatus } from '../visit/visit.dto';
 import { Visit } from '../visit/visit.schema';
 import { GameplayTime } from '../gameplaytime/gameplaytime.schema';
 import { Middleman } from '../middleman/middleman.schema';
@@ -71,41 +70,20 @@ export class BreakService {
     @InjectModel(Shift.name) private readonly shiftModel: Model<Shift>,
   ) {}
 
-  // Whether a new break of `user` leaves the cafe short of staff; see
-  // isConcurrentBreak.
-  private async leavesCafeShort(user: string, location: number, date: string) {
-    const [shift, breaks, visits] = await Promise.all([
-      this.shiftModel.findOne({ day: date, location }).select('shifts').lean(),
-      this.breakModel
-        .find({
-          location,
-          date,
-          user: { $ne: user },
-          finishHour: { $exists: false },
-          type: { $in: [BreakTypeEnum.BREAK, null] },
-        })
-        .select('user')
-        .lean(),
-      this.visitModel
-        .find({
-          location,
-          date,
-          finishHour: { $exists: false },
-          status: { $ne: VisitStatus.WRONG_ENTRY },
-        })
-        .select('user')
-        .lean(),
-    ]);
-    const outsideOperation = new Set(
-      (shift?.shifts ?? []).flatMap((s) => s.outsideOperationUsers ?? []),
+  // Whether a new break of `user` leaves the cafe short of staff, and who
+  // else is on a break; see findBreakShortage.
+  private breakShortage(user: string, location: number, date: string) {
+    return findBreakShortage(
+      {
+        shiftModel: this.shiftModel,
+        breakModel: this.breakModel,
+        visitModel: this.visitModel,
+        findUsers: (ids) => this.userService.findUsersByIds(ids),
+      },
+      user,
+      location,
+      date,
     );
-    const counted = (records: { user: unknown }[]) =>
-      new Set(
-        records
-          .map((record) => String(record.user))
-          .filter((id) => !outsideOperation.has(id)),
-      ).size;
-    return isConcurrentBreak(counted(breaks), counted(visits));
   }
 
   // Minutes each person spent in each state on a day: every busy state
@@ -194,14 +172,19 @@ export class BreakService {
         );
       }
 
-      // Only real breaks count for the concurrent break warning.
-      const isCafeShort =
-        isBreak &&
-        (await this.leavesCafeShort(
-          createBreakDto.user,
-          createBreakDto.location,
-          createBreakDto.date,
-        ));
+      // Only real breaks count for the concurrent break warning. The API
+      // decides, not the panel: a panel whose list of breaks is behind would
+      // otherwise start the break without asking.
+      const shortage = isBreak
+        ? await this.breakShortage(
+            createBreakDto.user,
+            createBreakDto.location,
+            createBreakDto.date,
+          )
+        : null;
+      if (shortage && !createBreakDto.breakWarningConfirmed) {
+        throw breakWarningRequired(shortage);
+      }
 
       // Only "Other" keeps a note.
       const { note, breakWarningConfirmed, ...record } = createBreakDto;
@@ -233,7 +216,7 @@ export class BreakService {
       this.websocketGateway.emitBreakChanged();
       this.eventEmitter.emit(STAFF_AVAILABILITY_CHANGED);
 
-      if (isCafeShort) {
+      if (shortage) {
         await this.notifyConcurrentBreak(
           createBreakDto.user,
           createBreakDto.location,
@@ -272,7 +255,7 @@ export class BreakService {
       }
       if (
         breakRecord.type === BreakTypeEnum.BREAK &&
-        (await this.leavesCafeShort(
+        (await this.breakShortage(
           breakRecord.user,
           breakRecord.location,
           breakRecord.date,
