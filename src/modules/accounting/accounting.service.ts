@@ -1373,6 +1373,31 @@ export class AccountingService {
     const results = await this.expenseModel.aggregate(pipeline);
     return results;
   }
+
+  /**
+   * Bulk expense entries change stock directly instead of going through
+   * createStock, so they reopen menu items closed for being out of stock
+   * themselves (e.g. Neorama, which sells from the depot's stock).
+   * A failure here must not undo the expense that was already written.
+   */
+  private async reopenItemsAfterBulkStockEntry(
+    productId: string,
+    locationId: number,
+  ) {
+    try {
+      await this.menuService.updateProductVisibilityAfterStockChange(
+        productId,
+        locationId,
+        true,
+      );
+    } catch (error) {
+      this.logger.error(
+        `Could not reopen menu items of ${productId} after stock entry at location ${locationId}`,
+        error,
+      );
+    }
+  }
+
   async createMultipleExpense(
     user: User,
     createExpenseDto: CreateMultipleExpenseDto[],
@@ -1532,6 +1557,13 @@ export class AccountingService {
               newStock.quantity,
             );
 
+            if (oldQuantity <= 0 && newStock.quantity > 0) {
+              await this.reopenItemsAfterBulkStockEntry(
+                expense.product as string,
+                expense.location as number,
+              );
+            }
+
             await this.activityService.addUpdateActivity(
               user,
               ActivityType.UPDATE_STOCK as any,
@@ -1573,6 +1605,13 @@ export class AccountingService {
               expense.location,
               rollback.stockDelta,
             );
+
+            if (rollback.stockDelta > 0) {
+              await this.reopenItemsAfterBulkStockEntry(
+                expense.product as string,
+                expense.location as number,
+              );
+            }
           }
         }
 
