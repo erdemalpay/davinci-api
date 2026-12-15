@@ -376,11 +376,6 @@ export class AccountingController {
     return this.accountingService.createMultipleExpense(user, createExpenseDto);
   }
 
-  @Post('/stocks/create-all-product')
-  createStockForAllLocations(@ReqUser() user: User) {
-    return this.accountingService.createStockForAllLocations(user);
-  }
-
   @Post('/base-quantity-to-min-quantity')
   updateProductBaseQuantitytoMinQuantity() {
     return this.accountingService.updateProductBaseQuantitytoMinQuantity();

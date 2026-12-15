@@ -5466,41 +5466,6 @@ export class AccountingService {
     this.websocketGateway.emitBulkProductAndMenuItemChanged();
     return errorDatas;
   }
-  async createStockForAllLocations(user: User) {
-    try {
-      const products = await this.productModel.find({ deleted: false });
-      const locations = await this.locationService.findStockLocations();
-      const stocks = await this.stockModel.find();
-
-      const createStockTasks = [];
-      for (const product of products) {
-        for (const location of locations) {
-          const stockExists = stocks.find(
-            (stock) =>
-              (stock.product as any) === product._id &&
-              Number(stock.location) === location._id,
-          );
-
-          if (!stockExists) {
-            const newStock = new this.stockModel({
-              product: product._id,
-              location: location._id,
-              quantity: 0,
-            });
-            const stockId = usernamify(product._id + String(location._id));
-            newStock._id = stockId;
-            createStockTasks.push(newStock.save());
-          }
-        }
-      }
-      await Promise.all(createStockTasks);
-      void this.websocketGateway.emitStockChanged();
-      this.logger.log('All missing stocks created.');
-    } catch (error) {
-      this.logger.error('Failed to create stocks:', error);
-    }
-  }
-
   async shouldCloseItemOnStockOut(
     productId: string,
     locationId: number,
