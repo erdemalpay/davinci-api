@@ -9,6 +9,7 @@ function build(models: Partial<Record<string, any>> = {}) {
     models.location ?? {},
     models.gameCode ?? {},
     gateway,
+    models.conn ?? {},
   ) as InventoryService;
   return { service, gateway };
 }
@@ -565,6 +566,199 @@ describe('handleConsumptionCancel', () => {
     await service.handleConsumptionCancel(user, 1);
     expect(box.updateMany).not.toHaveBeenCalled();
     expect(movement.create).not.toHaveBeenCalled();
+    expect(gateway.emitInventoryChanged).not.toHaveBeenCalled();
+  });
+});
+
+describe('updateBox', () => {
+  const boxModel = (found: object | null) => ({
+    findOne: jest.fn().mockReturnValue(leanOf(found)),
+    updateOne: jest.fn().mockResolvedValue({ modifiedCount: 1 }),
+  });
+
+  it('ek paketli işaretini değiştirir ve hareket yazar', async () => {
+    const box = boxModel({ _id: 'KAK-7', game: 9, hasExpansion: false });
+    const movement = { create: jest.fn(async (d) => d) };
+    const { service, gateway } = build({ box, movement });
+    await service.updateBox(user, 'KAK-7', { hasExpansion: true });
+    expect(box.findOne).toHaveBeenCalledWith({ _id: 'KAK-7', active: true });
+    expect(box.updateOne).toHaveBeenCalledWith(
+      { _id: 'KAK-7' },
+      { $set: { hasExpansion: true } },
+    );
+    expect(movement.create).toHaveBeenCalledWith({
+      box: 'KAK-7',
+      game: 9,
+      type: 'UPDATE',
+      hasExpansion: true,
+      user: 'mehmet',
+    });
+    expect(gateway.emitInventoryChanged).toHaveBeenCalledTimes(1);
+  });
+
+  it('değer aynıysa hiçbir şey yazmaz', async () => {
+    const box = boxModel({ _id: 'KAK-5', game: 9, hasExpansion: true });
+    const movement = { create: jest.fn() };
+    const { service, gateway } = build({ box, movement });
+    await service.updateBox(user, 'KAK-5', { hasExpansion: true });
+    expect(box.updateOne).not.toHaveBeenCalled();
+    expect(movement.create).not.toHaveBeenCalled();
+    expect(gateway.emitInventoryChanged).not.toHaveBeenCalled();
+  });
+
+  it('aktif kutu yoksa reddeder', async () => {
+    const { service } = build({ box: boxModel(null) });
+    await expect(
+      service.updateBox(user, 'KAK-99', { hasExpansion: true }),
+    ).rejects.toThrow('No active boxes found');
+  });
+});
+
+describe('updateShortCode', () => {
+  function buildRename(options: { code?: object | null; taken?: boolean }) {
+    const session = {
+      withTransaction: jest.fn(async (work: () => Promise<void>) => work()),
+      endSession: jest.fn(),
+    };
+    const conn = { startSession: jest.fn().mockResolvedValue(session) };
+    const gameCode = {
+      findOne: jest.fn((filter: { shortCode?: string }) =>
+        leanOf(
+          filter.shortCode
+            ? options.taken
+              ? { _id: 2 }
+              : null
+            : options.code === undefined
+            ? { _id: 9, shortCode: 'DELAO' }
+            : options.code,
+        ),
+      ),
+      updateOne: jest.fn().mockResolvedValue({ modifiedCount: 1 }),
+    };
+    const box = {
+      find: jest.fn().mockReturnValue(
+        leanOf([
+          { _id: 'DELAO-1', game: 9, location: 1, active: true },
+          { _id: 'DELAO-2', game: 9, location: 2, active: false },
+        ]),
+      ),
+      insertMany: jest.fn().mockResolvedValue([]),
+      deleteMany: jest.fn().mockResolvedValue({ deletedCount: 2 }),
+    };
+    const movement = {
+      bulkWrite: jest.fn().mockResolvedValue({}),
+      create: jest.fn(async (d) => d),
+    };
+    const built = build({ gameCode, box, movement, conn });
+    return { ...built, session, gameCode, box, movement };
+  }
+
+  it('kutuları ve hareketlerini yeni kısaltmaya taşır', async () => {
+    const { service, gateway, session, gameCode, box, movement } = buildRename(
+      {},
+    );
+    expect(
+      await service.updateShortCode(user, 9, { shortCode: 'DERL' }),
+    ).toEqual({ shortCode: 'DERL', boxes: 2 });
+    const opts = { session };
+    expect(gameCode.updateOne).toHaveBeenCalledWith(
+      { _id: 9 },
+      { $set: { shortCode: 'DERL' } },
+      opts,
+    );
+    expect(box.find).toHaveBeenCalledWith({ game: 9 }, null, opts);
+    expect(box.insertMany).toHaveBeenCalledWith(
+      [
+        { _id: 'DERL-1', game: 9, location: 1, active: true },
+        { _id: 'DERL-2', game: 9, location: 2, active: false },
+      ],
+      opts,
+    );
+    expect(box.deleteMany).toHaveBeenCalledWith(
+      { _id: { $in: ['DELAO-1', 'DELAO-2'] } },
+      opts,
+    );
+    expect(movement.bulkWrite).toHaveBeenCalledWith(
+      [
+        {
+          updateMany: {
+            filter: { box: 'DELAO-1' },
+            update: { $set: { box: 'DERL-1' } },
+          },
+        },
+        {
+          updateMany: {
+            filter: { box: 'DELAO-2' },
+            update: { $set: { box: 'DERL-2' } },
+          },
+        },
+      ],
+      opts,
+    );
+    expect(movement.create).toHaveBeenCalledWith(
+      [
+        {
+          box: 'DERL-1',
+          game: 9,
+          type: 'UPDATE',
+          fromBox: 'DELAO-1',
+          user: 'mehmet',
+        },
+        {
+          box: 'DERL-2',
+          game: 9,
+          type: 'UPDATE',
+          fromBox: 'DELAO-2',
+          user: 'mehmet',
+        },
+      ],
+      opts,
+    );
+    expect(session.endSession).toHaveBeenCalled();
+    expect(gateway.emitInventoryChanged).toHaveBeenCalledTimes(1);
+  });
+
+  it('geçersiz kısaltmayı veritabanına bakmadan reddeder', async () => {
+    const { service, gameCode } = buildRename({});
+    await expect(
+      service.updateShortCode(user, 9, { shortCode: 'de-1' }),
+    ).rejects.toThrow('Short code must be 2-5 letters or digits');
+    expect(gameCode.findOne).not.toHaveBeenCalled();
+  });
+
+  it('başka oyunun kısaltmasını reddeder ve emit etmez', async () => {
+    const { service, gateway, box } = buildRename({ taken: true });
+    await expect(
+      service.updateShortCode(user, 9, { shortCode: 'DERL' }),
+    ).rejects.toThrow('Short code is already used by another game');
+    expect(box.insertMany).not.toHaveBeenCalled();
+    expect(gateway.emitInventoryChanged).not.toHaveBeenCalled();
+  });
+
+  it('kısaltması olmayan oyunu reddeder', async () => {
+    const { service, session } = buildRename({ code: null });
+    await expect(
+      service.updateShortCode(user, 9, { shortCode: 'DERL' }),
+    ).rejects.toThrow('Short code not set');
+    expect(session.endSession).toHaveBeenCalled();
+  });
+
+  it('kutusu olmayan oyunda da kısaltmayı değiştirip emit eder', async () => {
+    const { service, gateway, gameCode, box, movement } = buildRename({});
+    box.find.mockReturnValue(leanOf([]));
+    expect(
+      await service.updateShortCode(user, 9, { shortCode: 'DERL' }),
+    ).toEqual({ shortCode: 'DERL', boxes: 0 });
+    expect(gameCode.updateOne).toHaveBeenCalled();
+    expect(box.insertMany).not.toHaveBeenCalled();
+    expect(movement.bulkWrite).not.toHaveBeenCalled();
+    expect(gateway.emitInventoryChanged).toHaveBeenCalledTimes(1);
+  });
+
+  it('aynı kısaltmada hiçbir şey yazmaz', async () => {
+    const { service, gameCode, gateway } = buildRename({});
+    await service.updateShortCode(user, 9, { shortCode: 'DELAO' });
+    expect(gameCode.updateOne).not.toHaveBeenCalled();
     expect(gateway.emitInventoryChanged).not.toHaveBeenCalled();
   });
 });
