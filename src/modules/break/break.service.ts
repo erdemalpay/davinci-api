@@ -37,6 +37,7 @@ import {
 } from './break.dto';
 import { Break } from './break.schema';
 import { breakWarningRequired, findBreakShortage } from './break.shortage';
+import { DAILY_BREAK_MINUTES } from './break.warning';
 import { Shift } from '../shift/shift.schema';
 import { Visit } from '../visit/visit.schema';
 import { GameplayTime } from '../gameplaytime/gameplaytime.schema';
@@ -131,6 +132,27 @@ export class BreakService {
       minutes,
       totalMinutes: Object.values(minutes).reduce((a, b) => a + b, 0),
     }));
+  }
+
+  // The daily break allowance and the minutes `user` used of it on `date`
+  // with breaks already ended (any location); the panel adds the break in
+  // progress. Only breaks count, not the other busy states.
+  async getDailyAllowance(user: string, date: string) {
+    const breaks = await this.breakModel
+      .find({
+        user,
+        date,
+        finishHour: { $exists: true },
+        type: { $in: [BreakTypeEnum.BREAK, null] },
+      })
+      .select('startHour finishHour')
+      .lean();
+    const usedMinutes = breaks.reduce(
+      (total, b) =>
+        total + computeDurationMinutes(b.startHour ?? '', b.finishHour ?? ''),
+      0,
+    );
+    return { limitMinutes: DAILY_BREAK_MINUTES, usedMinutes };
   }
 
   async create(createBreakDto: CreateBreakDto): Promise<Break> {
