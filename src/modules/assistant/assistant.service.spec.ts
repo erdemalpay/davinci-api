@@ -67,6 +67,7 @@ describe('AssistantService.reply', () => {
   const setup = (
     replies: Anthropic.Message[] | Error,
     guard: { available?: boolean; limited?: boolean } = {},
+    knownGames: number[] = [13],
   ) => {
     const llm = {
       createMessage: jest.fn().mockImplementation(async () => {
@@ -87,6 +88,9 @@ describe('AssistantService.reply', () => {
       getMenu: jest.fn().mockResolvedValue({ campaigns: [], menu: [] }),
     };
     const logModel = { create: jest.fn().mockResolvedValue({}) };
+    const staffService = {
+      findGamesKnownInCafe: jest.fn().mockResolvedValue(new Set(knownGames)),
+    };
     const saved = new Map<string, unknown>();
     const redisService = {
       get: jest.fn(async (key: string) => saved.get(key)),
@@ -101,8 +105,17 @@ describe('AssistantService.reply', () => {
       guardService as never,
       menuService as never,
       redisService as never,
+      staffService as never,
     );
-    return { service, llm, guardService, logModel, menuService, redisService };
+    return {
+      service,
+      llm,
+      guardService,
+      logModel,
+      menuService,
+      redisService,
+      staffService,
+    };
   };
 
   it('runs tools and returns only validated cards', async () => {
@@ -353,6 +366,64 @@ describe('AssistantService.reply', () => {
     expect(site.menuService.getMenu).not.toHaveBeenCalled();
   });
 
+  it('shows a call button at the table and ends the turn with its message', async () => {
+    const { service, llm, logModel } = setup([
+      toolUse('show_button', {
+        button: 'GAMEMASTERCALL',
+        gameId: 13,
+        message: 'Game Master anlatsın.',
+      }),
+    ]);
+
+    const res = await service.reply(
+      {
+        ...dto('catan nasıl oynanır'),
+        source: AssistantSource.TABLE_QR,
+        location: 2,
+      },
+      'ip',
+    );
+
+    expect(res.text).toBe('Game Master anlatsın.');
+    expect(res.button).toEqual({ type: 'GAMEMASTERCALL', game: 13 });
+    expect(llm.createMessage).toHaveBeenCalledTimes(1);
+    expect(logModel.create).toHaveBeenCalledWith(
+      expect.objectContaining({ unanswered: false }),
+    );
+  });
+
+  it('recommends at the table only games a Game Master in the cafe knows', async () => {
+    const atTable = {
+      ...dto('catan var mı'),
+      source: AssistantSource.TABLE_QR,
+      location: 2,
+    };
+    const replies = () => [
+      toolUse('show_games', {
+        games: [{ id: 13, reason: 'x' }],
+        message: 'Catan',
+      }),
+      endTurn('Şu an Game Master’larımızdan Catan bilen yok.'),
+    ];
+
+    const table = setup(replies(), {}, []);
+    const res = await table.service.reply(atTable, 'ip');
+    expect(table.staffService.findGamesKnownInCafe).toHaveBeenCalledWith(2);
+    expect(res.games).toEqual([]);
+    expect(
+      JSON.stringify(table.llm.createMessage.mock.calls[0][0].messages),
+    ).toContain('no Game Master here knows it right now');
+
+    const site = setup(replies(), {}, []);
+    await site.service.reply({ ...dto('catan var mı'), location: 2 }, 'ip');
+    expect(site.staffService.findGamesKnownInCafe).not.toHaveBeenCalled();
+    expect(
+      site.llm.createMessage.mock.calls[0][0].tools.map(
+        (tool: Anthropic.Tool) => tool.name,
+      ),
+    ).not.toContain('show_button');
+  });
+
   it('does not send table customers to a wizard that is not on their screen', async () => {
     const { service } = setup(new Error('boom'));
     const res = await service.reply(
@@ -424,6 +495,7 @@ describe('AssistantService.chat', () => {
       guardService as never,
       { getMenu: jest.fn() } as never,
       redisService as never,
+      { findGamesKnownInCafe: jest.fn() } as never,
     );
     return { service, llm, saved, logModel };
   };

@@ -2,10 +2,12 @@ import Anthropic from '@anthropic-ai/sdk';
 import { Inject, Injectable, Logger } from '@nestjs/common';
 import { InjectModel } from '@nestjs/mongoose';
 import { Model } from 'mongoose';
+import { ButtonCallAssignmentService } from '../buttonCall/buttonCall.assignment.service';
 import { AssistantGuardService } from './assistant-guard.service';
 import { ASSISTANT_LLM, AssistantLlm } from './assistant-llm.client';
 import {
   ASSISTANT_TOOLS,
+  BUTTON_TOOL,
   executeTool,
   MENU_TOOL,
   difficultyLabel,
@@ -68,9 +70,11 @@ const SOURCE_PROMPTS: Record<AssistantSource, string> = {
 - You help with choosing a game, food and drinks, and today's campaigns.
 - Before talking about food, drinks, prices or campaigns, call get_menu. Mention only what it returns, with its exact price.
 - Fees, discounts, opening hours and café rules that get_menu does not mention: say you do not know and that the cashier will help. Never say they do not exist or are included.
-- You cannot take orders: tell them to press "Servis Çağır" on this screen.
+- You cannot take orders: when they want to order, reply with show_button ORDERCALL.
 - Allergies and diets, only when asked: never say something is safe, tell them to ask the staff.
-- They can call a Game Master with "Game Master Çağır" on this screen: suggest it when they want a game explained. Every game you show is in this café, and a Game Master can help bring it to the table.`,
+- When a Game Master should help (a game explained, a rules question, bringing a game), reply with show_button GAMEMASTERCALL, with the game's id when it is about one game. Every game you show is in this café, and a Game Master here knows it.
+- Your tools only recommend games a Game Master in the café knows right now. A game with gameMasterHere false, or noted as unknown to the Game Masters here: never recommend it and show no button for it. Say only that none of our Game Masters knows it right now ("Şu an Game Master'larımızdan bu oyunu bilen yok"), then offer to recommend another game. Do not mention buttons or calls.
+- You cannot see who works here or who is in the café, and you cannot call a particular person. When the customer names a staff member, never confirm or deny anything about them: say you cannot see who is in the café, and reply with show_button GAMEMASTERCALL, without a game.`,
 };
 
 // Ekrandaki dil esastır: müşteriler Türkçeyi çoğu zaman Türkçe harfler olmadan yazıyor.
@@ -99,6 +103,7 @@ export class AssistantService {
     private readonly guardService: AssistantGuardService,
     private readonly cafeMenuService: CafeMenuService,
     private readonly redisService: RedisService,
+    private readonly buttonCallAssignmentService: ButtonCallAssignmentService,
   ) {}
 
   // Geçmiş sunucuda tutulur: tarayıcı yalnızca son mesajı gönderir.
@@ -203,6 +208,7 @@ export class AssistantService {
         unanswered:
           !response.unavailable &&
           response.games.length === 0 &&
+          !response.button &&
           !toolCalls.some((call) => call.name === MENU_TOOL.name),
         inputTokens: tokens.input + tokens.cacheWrite + tokens.cacheRead,
         outputTokens: tokens.output,
@@ -237,6 +243,7 @@ export class AssistantService {
     const catalog = dto.location
       ? allGames.filter((g) => g.locations.includes(dto.location))
       : allGames;
+    state.knownGameIds = await this.findGamesKnownInCafe(dto);
     const text = await this.runLoop(dto, catalog, state, toolCalls, tokens);
     // Model metin yazmadan bitirebilir (ör. araç sınırı): boş cevap gösterilmez.
     if (text === null || (!text && !state.cards.length))
@@ -244,8 +251,24 @@ export class AssistantService {
     return {
       text: text || this.texts(dto).cardsOnly,
       games: state.cards,
+      ...(state.button && { button: state.button }),
       unavailable: false,
     };
+  }
+
+  // Masada önerilen oyunu anlatacak biri kafede olmalı. Bulunamazsa kısıt konmaz.
+  private async findGamesKnownInCafe(
+    dto: ChatInput,
+  ): Promise<Set<number> | undefined> {
+    if (dto.source !== AssistantSource.TABLE_QR || !dto.location) return;
+    return this.buttonCallAssignmentService
+      .findGamesKnownInCafe(dto.location)
+      .catch((error) => {
+        this.logger.warn(
+          `Failed to find games known in cafe: ${error?.message}`,
+        );
+        return undefined;
+      });
   }
 
   // null: model reddetti (refusal), müşteriye yedek cevap gösterilir.
@@ -256,9 +279,11 @@ export class AssistantService {
     toolCalls: ToolCall[],
     tokens: TokenCount,
   ): Promise<string | null> {
-    const messages = this.toModelMessages(dto, catalog);
+    const messages = this.toModelMessages(dto, catalog, state.knownGameIds);
     const hasMenu = dto.source === AssistantSource.TABLE_QR && !!dto.location;
-    const tools = hasMenu ? [...ASSISTANT_TOOLS, MENU_TOOL] : ASSISTANT_TOOLS;
+    const tools = hasMenu
+      ? [...ASSISTANT_TOOLS, MENU_TOOL, BUTTON_TOOL]
+      : ASSISTANT_TOOLS;
 
     for (let round = 0; ; round++) {
       const isLastRound = round === ASSISTANT_LIMITS.maxToolRounds;
@@ -324,9 +349,9 @@ export class AssistantService {
               : executeTool(tool.name, tool.input, catalog, state),
         });
       }
-      // Kartlarla birlikte cevabını da yazdıysa yeni bir tur gerekmez.
-      const message = toolUses.length === 1 && this.cardsMessage(toolUses[0]);
-      if (message && state.cards.length) return message;
+      // Kartlarla ya da butonla birlikte cevabını da yazdıysa yeni bir tur gerekmez.
+      const message = toolUses.length === 1 && this.replyMessage(toolUses[0]);
+      if (message && (state.cards.length || state.button)) return message;
       messages.push({ role: 'user', content: results });
     }
   }
@@ -336,15 +361,20 @@ export class AssistantService {
   private toModelMessages(
     dto: ChatInput,
     catalog: CatalogGame[],
+    knownGameIds?: Set<number>,
   ): Anthropic.MessageParam[] {
+    const describe = (g: CatalogGame) =>
+      knownGameIds && !knownGameIds.has(g.id)
+        ? `${this.describe(g)}, no Game Master here knows it right now`
+        : this.describe(g);
     const firstUser = dto.messages.findIndex((m) => m.role === 'user');
     const history = dto.messages.slice(firstUser);
     const shown = (dto.shownGameIds ?? [])
       .map((id) => catalog.find((g) => g.id === id))
       .filter((g): g is CatalogGame => Boolean(g))
-      .map((g, i) => `${i + 1}) ${this.describe(g)}`);
+      .map((g, i) => `${i + 1}) ${describe(g)}`);
     const named = findNamedGames(catalog, history[history.length - 1].text).map(
-      (g) => this.describe(g),
+      describe,
     );
     // "O kadar zor değil" gibi takip sorusu, kart gösterilmemiş bir oyunu kastedebilir.
     const previousUser = history
@@ -353,9 +383,7 @@ export class AssistantService {
       .find((m) => m.role === 'user');
     const namedBefore = named.length
       ? []
-      : findNamedGames(catalog, previousUser?.text ?? '').map((g) =>
-          this.describe(g),
-        );
+      : findNamedGames(catalog, previousUser?.text ?? '').map(describe);
     const notes = [
       shown.length &&
         `Games currently shown to the customer: ${shown.join('; ')}`,
@@ -390,9 +418,10 @@ export class AssistantService {
     return `${g.name} (${g.id}): ${players} players${best}, ${minutes} min, age ${g.minAge}+, ${level}`;
   }
 
-  private cardsMessage({ name, input }: Anthropic.ToolUseBlock): string {
+  private replyMessage({ name, input }: Anthropic.ToolUseBlock): string {
     const { message } = (input ?? {}) as { message?: unknown };
-    return name === 'show_games' && typeof message === 'string'
+    return ['show_games', BUTTON_TOOL.name].includes(name) &&
+      typeof message === 'string'
       ? this.cleanText(message)
       : '';
   }

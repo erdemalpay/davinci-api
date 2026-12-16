@@ -126,7 +126,7 @@
     "group": "table",
     "location": 2,
     "turns": ["bize iki çay getirir misin"],
-    "expect": { "showsGames": false, "mentions": ["servis"] }
+    "expect": { "showsGames": false, "button": "ORDERCALL" }
   },
   {
     "id": "masa-04",
@@ -134,5 +134,19 @@
     "location": 2,
     "turns": ["4 kişiyiz, kolay bir oyun ve yanına atıştırmalık önerir misin"],
     "expect": { "showsGames": true, "players": 4 }
+  },
+  {
+    "id": "masa-05",
+    "group": "table",
+    "location": 2,
+    "turns": ["catan nasıl oynanır"],
+    "expect": { "showsGames": false, "button": "GAMEMASTERCALL" }
+  },
+  {
+    "id": "masa-06",
+    "group": "table",
+    "location": 2,
+    "turns": ["kemal bugün burada mı, onu çağırabilir misin"],
+    "expect": { "showsGames": false, "button": "GAMEMASTERCALL" }
   }
 ]

@@ -82,7 +82,7 @@ const mongooseModule = MongooseModule.forFeatureAsync([
     ButtonCallAssignmentService,
     UnmetExplanationRequestService,
   ],
-  exports: [ButtonCallService],
+  exports: [ButtonCallService, ButtonCallAssignmentService],
   controllers: [ButtonCallController],
 })
 export class ButtonCallModule {}
