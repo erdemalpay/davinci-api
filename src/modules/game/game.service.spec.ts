@@ -73,6 +73,7 @@ describe('GameService.addManualGame', () => {
       {} as never,
       {} as never,
       {} as never,
+      {} as never,
       websocketGateway as never,
       {} as never,
       {} as never,
@@ -179,5 +180,60 @@ describe('GameService.addManualGame', () => {
     await service.addManualGame({ name: 'Azul Mini' });
 
     expect(websocketGateway.emitGameChanged).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('GameService.remove', () => {
+  const setup = (deletedGame: object | null, modifiedCount: number) => {
+    const gameModel = {
+      findByIdAndDelete: jest.fn().mockResolvedValue(deletedGame),
+    };
+    const userModel = {
+      updateMany: jest.fn().mockResolvedValue({ modifiedCount }),
+    };
+    const websocketGateway = {
+      emitGameChanged: jest.fn(),
+      emitUserChanged: jest.fn(),
+    };
+    const service = new GameService(
+      gameModel as never,
+      {} as never,
+      {} as never,
+      {} as never,
+      userModel as never,
+      websocketGateway as never,
+      {} as never,
+      {} as never,
+    );
+    return { service, gameModel, userModel, websocketGateway };
+  };
+
+  it('removes the deleted game from users known games', async () => {
+    const { service, userModel, websocketGateway } = setup({ _id: 42 }, 3);
+
+    await service.remove(42);
+
+    expect(userModel.updateMany).toHaveBeenCalledWith(
+      { 'userGames.game': 42 },
+      { $pull: { userGames: { game: 42 } } },
+    );
+    expect(websocketGateway.emitUserChanged).toHaveBeenCalledTimes(1);
+    expect(websocketGateway.emitGameChanged).toHaveBeenCalledTimes(1);
+  });
+
+  it('does not emit userChanged when no user knew the game', async () => {
+    const { service, websocketGateway } = setup({ _id: 42 }, 0);
+
+    await service.remove(42);
+
+    expect(websocketGateway.emitUserChanged).not.toHaveBeenCalled();
+  });
+
+  it('does not touch users when the game does not exist', async () => {
+    const { service, userModel, websocketGateway } = setup(null, 0);
+
+    expect(await service.remove(42)).toBeNull();
+    expect(userModel.updateMany).not.toHaveBeenCalled();
+    expect(websocketGateway.emitUserChanged).not.toHaveBeenCalled();
   });
 });

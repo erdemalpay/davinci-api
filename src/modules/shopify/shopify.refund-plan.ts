@@ -129,7 +129,9 @@ const planGroup = (group: RefundGroup): RefundAction[] => {
     const share = noRestockTotal > 0 ? subtotal / noRestockTotal : 0;
     const allocated = remainingRefund * share;
 
-    if (allocated >= subtotal) {
+    // Hiç para dönmediyse satır Shopify'da siparişten çıkarılmıştır (sipariş
+    // düzenleme); kısmi iade değil iptaldir.
+    if (allocated >= subtotal || allocated === 0) {
       return {
         type: 'cancel',
         lineItemId,

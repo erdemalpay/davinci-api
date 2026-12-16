@@ -3,6 +3,7 @@ import { forwardRef, Module } from '@nestjs/common';
 import { MongooseModule } from '@nestjs/mongoose';
 import { createAutoIncrementConfig } from 'src/lib/autoIncrement';
 import { UserModule } from 'src/modules/user/user.module';
+import { LockModule } from '../lock/lock.module';
 import { NotificationModule } from '../notification/notification.module';
 import { OrderModule } from '../order/order.module';
 import { RedisModule } from '../redis/redis.module';
@@ -24,6 +25,7 @@ import { ShopifyService } from './shopify.service';
   imports: [
     WebSocketModule,
     RedisModule,
+    LockModule,
     HttpModule,
     forwardRef(() => UserModule),
     LocationModule,
