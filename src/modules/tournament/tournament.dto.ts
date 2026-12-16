@@ -133,6 +133,10 @@ export class CreateTournamentDto {
   hasEntryFee?: boolean;
 
   @IsOptional()
+  @IsBoolean()
+  hasRaffle?: boolean;
+
+  @IsOptional()
   @IsString()
   participationNote?: string;
 

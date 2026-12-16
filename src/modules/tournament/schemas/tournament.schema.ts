@@ -125,6 +125,15 @@ export class Tournament extends Document {
   @Prop({ required: true, type: Boolean, default: false })
   hasEntryFee: boolean;
 
+  // Eşleşmeler sayfasında katılımcılar arasında çarkıfelek çekilişi yapılabilir
+  @Prop({ required: false, type: Boolean, default: false })
+  hasRaffle: boolean;
+
+  // Çekilişi kazanan katılımcılar, çekiliş sırasıyla. Hediye çoğu zaman turnuva
+  // sonunda verildiği için çark kapansa da kalır
+  @Prop({ required: false, type: [Number], default: [] })
+  raffleWinnerIds: number[];
+
   // Kayıt formunun altında, kayıt olmadan önce gösterilen serbest metin
   @Prop({ required: false, type: String })
   participationNote?: string;
