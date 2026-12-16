@@ -9,6 +9,8 @@ import {
   Query,
 } from '@nestjs/common';
 import { ApiResponse, ApiTags } from '@nestjs/swagger';
+import { ReqUser } from '../user/user.decorator';
+import { User } from '../user/user.schema';
 import { BreakQueryDto, CreateBreakDto, UpdateBreakDto } from './break.dto';
 import { Break } from './break.schema';
 import { BreakService } from './break.service';
@@ -38,6 +40,13 @@ export class BreakController {
     @Query('location') location?: number,
   ) {
     return this.breakService.getStateSummary(date, location);
+  }
+
+  // The signed-in person's daily break allowance on a day (the date of their
+  // break), for the warning on the break screen.
+  @Get('daily-allowance')
+  getDailyAllowance(@ReqUser() user: User, @Query('date') date: string) {
+    return this.breakService.getDailyAllowance(user._id, date);
   }
 
   @Get(':id')

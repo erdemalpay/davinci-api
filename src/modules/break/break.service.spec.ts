@@ -442,3 +442,53 @@ describe('BreakService.getStateSummary', () => {
     expect(row.minutes).toEqual({ BREAK: 59 });
   });
 });
+
+describe('BreakService.getDailyAllowance', () => {
+  const serviceWith = (rows: unknown[]) => {
+    const breakModel = {
+      find: jest.fn(() => ({
+        select: () => ({ lean: async () => rows }),
+      })),
+    };
+    const service = new BreakService(
+      breakModel as never,
+      {} as never,
+      {} as never,
+      {} as never,
+      {} as never,
+      {} as never,
+      {} as never,
+      {} as never,
+      {} as never,
+      {} as never,
+      {} as never,
+      {} as never,
+    );
+    return { service, breakModel };
+  };
+
+  it('adds up the ended breaks of the person on the day', async () => {
+    const { service, breakModel } = serviceWith([
+      { startHour: '10:00', finishHour: '10:15' },
+      { startHour: '12:00', finishHour: '12:20' },
+    ]);
+
+    const allowance = await service.getDailyAllowance('ali', '2020-01-01');
+
+    expect(breakModel.find).toHaveBeenCalledWith({
+      user: 'ali',
+      date: '2020-01-01',
+      finishHour: { $exists: true },
+      type: { $in: ['BREAK', null] },
+    });
+    expect(allowance).toEqual({ limitMinutes: 60, usedMinutes: 35 });
+  });
+
+  it('is unused when there are no ended breaks', async () => {
+    const { service } = serviceWith([]);
+
+    const allowance = await service.getDailyAllowance('ali', '2020-01-01');
+
+    expect(allowance).toEqual({ limitMinutes: 60, usedMinutes: 0 });
+  });
+});
