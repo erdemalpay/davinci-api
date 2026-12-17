@@ -379,16 +379,17 @@ export class AssistantService {
       const results: Anthropic.ToolResultBlockParam[] = [];
       for (const tool of toolUses) {
         toolCalls.push({ name: tool.name, input: tool.input });
-        results.push({
-          type: 'tool_result',
-          tool_use_id: tool.id,
-          content:
-            hasMenu && tool.name === MENU_TOOL.name
-              ? JSON.stringify(await this.cafeMenuService.getMenu(dto.location))
-              : hasRules && tool.name === RULES_TOOL.name
-              ? await this.findRules(tool.input, catalog)
-              : executeTool(tool.name, tool.input, catalog, state),
-        });
+        let content: string;
+        if (hasMenu && tool.name === MENU_TOOL.name) {
+          content = JSON.stringify(
+            await this.cafeMenuService.getMenu(dto.location),
+          );
+        } else if (hasRules && tool.name === RULES_TOOL.name) {
+          content = await this.findRules(tool.input, catalog);
+        } else {
+          content = executeTool(tool.name, tool.input, catalog, state);
+        }
+        results.push({ type: 'tool_result', tool_use_id: tool.id, content });
       }
       // Kartlarla ya da butonla birlikte cevabını da yazdıysa yeni bir tur gerekmez.
       const message = toolUses.length === 1 && this.replyMessage(toolUses[0]);

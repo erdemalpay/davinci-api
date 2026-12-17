@@ -89,8 +89,8 @@ async function main() {
     } as CustomerPopupService,
   );
   const rules = new GameRulesService({
-    get: async () => null,
-    set: async () => 'OK',
+    get: () => Promise.resolve(null),
+    set: () => Promise.resolve('OK'),
   } as unknown as RedisService);
   const service = new AssistantService(
     logModel as unknown as Model<AssistantLog>,
