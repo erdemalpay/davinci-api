@@ -47,5 +47,6 @@
     "https://davinciboardgame.com",
     "https://www.davinciboardgame.com"
   ],
-  "migrationEnabled": false
+  "migrationEnabled": false,
+  "assistantRulesEnabled": false
 }

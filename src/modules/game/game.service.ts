@@ -197,8 +197,12 @@ export class GameService {
     return this.gameModel.create(gameDetails);
   }
 
+  // Oyunun numarası BGG numarasıdır; BGG verisi (oyun önerileri, MeepLeo) bggId'den okunur.
   async addGameByDetails(gameDetails: GameDto) {
-    const game = await this.gameModel.create(gameDetails);
+    const game = await this.gameModel.create({
+      ...gameDetails,
+      bggId: gameDetails._id,
+    });
     this.websocketGateway.emitGameChanged();
     return game;
   }
