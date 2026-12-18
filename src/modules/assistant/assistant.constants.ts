@@ -41,7 +41,17 @@ export const ASSISTANT_LIMITS = {
   conversationSeconds: 3 * 60 * 60,
   catalogCacheSeconds: 24 * 60 * 60,
   popularityWindowDays: 365,
+  // RulesPal kural metni ve SSS: oyun başına bir gün tutulur (API belgesinin önerisi).
+  rulesCacheSeconds: 24 * 60 * 60,
+  rulesTimeoutMs: 5_000,
+  // Catan'ın kuralı ~43 bin, SSS'i ~140 bin karakter; modele bu kadarı gider.
+  rulesMaxChars: 60_000,
+  faqMaxChars: 30_000,
+  // Dış servisten indirilen tek cevabın üst sınırı (Catan SSS'i ~150 KB).
+  rulesMaxBytes: 1_000_000,
 };
+
+export const RULESPAL_API_URL = 'https://www.rulespal.com/api/games';
 
 export const DEFAULT_DAILY_BUDGET_USD = 5;
 

@@ -237,3 +237,35 @@ describe('GameService.remove', () => {
     expect(websocketGateway.emitUserChanged).not.toHaveBeenCalled();
   });
 });
+
+// Panel oyunu BGG numarasıyla ekler: oyunun numarası BGG numarasıdır. BGG verisi (ve MeepLeo)
+// bggId bağlantısından okunduğu için bağlantı da aynı numarayla kurulur.
+describe('GameService.addGameByDetails', () => {
+  it('links the game to its BGG data by its BGG number', async () => {
+    const gameModel = { create: jest.fn(async (game: object) => game) };
+    const websocketGateway = { emitGameChanged: jest.fn() };
+    const service = new GameService(
+      gameModel as never,
+      {} as never,
+      {} as never,
+      {} as never,
+      {} as never,
+      websocketGateway as never,
+      {} as never,
+      {} as never,
+    );
+
+    await service.addGameByDetails({
+      _id: 454103,
+      name: 'Magical Athlete',
+      image: '',
+      thumbnail: '',
+      expansion: false,
+    });
+
+    expect(gameModel.create).toHaveBeenCalledWith(
+      expect.objectContaining({ _id: 454103, bggId: 454103 }),
+    );
+    expect(websocketGateway.emitGameChanged).toHaveBeenCalledTimes(1);
+  });
+});

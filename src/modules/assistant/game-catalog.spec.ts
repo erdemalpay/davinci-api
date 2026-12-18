@@ -89,6 +89,13 @@ describe('toCatalogGame', () => {
     expect(toCatalogGame({ ...catan, bggId: 13 }, 0)).toBeNull();
   });
 
+  // Kural metni RulesPal'dan oyunun BGG numarasıyla çekilir.
+  it('keeps the BGG number of the game', () => {
+    const withId = { ...catan, bggId: bgg({ GameId: 13 }) };
+    expect(toCatalogGame(withId, 0)?.bggId).toBe(13);
+    expect(toCatalogGame({ ...catan, bggId: bgg() }, 0)?.bggId).toBeNull();
+  });
+
   it('derives styles from BGG codes', () => {
     const game = toCatalogGame(codenames, 0);
     expect(game?.styles).toEqual(

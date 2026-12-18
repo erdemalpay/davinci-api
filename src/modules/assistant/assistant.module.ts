@@ -15,6 +15,7 @@ import { AssistantController } from './assistant.controller';
 import { AssistantService } from './assistant.service';
 import { CafeMenuService } from './cafe-menu.service';
 import { GameCatalogService } from './game-catalog.service';
+import { GameRulesService } from './game-rules.service';
 
 const mongooseModule = MongooseModule.forFeatureAsync([
   createAutoIncrementConfig(AssistantLog.name, AssistantLogSchema),
@@ -35,6 +36,7 @@ const mongooseModule = MongooseModule.forFeatureAsync([
   providers: [
     AssistantService,
     GameCatalogService,
+    GameRulesService,
     CafeMenuService,
     AssistantGuardService,
     { provide: ASSISTANT_LLM, useClass: AnthropicAssistantLlm },
