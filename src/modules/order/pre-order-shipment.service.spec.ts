@@ -16,7 +16,7 @@ type Row = {
   isShipped?: boolean;
   preOrderShipmentShopifyOrderId?: string;
   isPreOrder?: boolean;
-  item?: { name: string; isPreOrder?: boolean };
+  item?: { name: string; isPreOrder?: boolean; sku?: string };
 };
 
 function buildService(rows: Row[]) {
@@ -76,14 +76,14 @@ describe('PreOrderShipmentService.create', () => {
           shopifyOrderId: '100',
           quantity: 1,
           isPreOrder: true,
-          item: { name: 'Flip7 Daha Acımasız' },
+          item: { name: 'Flip7 Daha Acımasız', sku: '7WD-029' },
         },
         {
           _id: 2,
           shopifyOrderId: '100',
           quantity: 1,
           isPreOrder: true,
-          item: { name: 'Kale Kombo Zindandan Kaçış Ek Paket' },
+          item: { name: 'Sleeve Kings Euro', sku: '8809' },
         },
       ]);
 
@@ -91,14 +91,21 @@ describe('PreOrderShipmentService.create', () => {
 
     expect(shopifyService.createPreOrderShipmentOrder).toHaveBeenCalledTimes(1);
     const [input] = shopifyService.createPreOrderShipmentOrder.mock
-      .calls[0] as unknown as [{ note: string }];
+      .calls[0] as unknown as [
+      { note: string; lineItems: { title: string; sku?: string }[] },
+    ];
     expect(input.note).toBe(
       [
         'Ön sipariş gönderimi - orijinal sipariş #5580',
         'Flip7 Daha Acımasız',
-        'Kale Kombo Zindandan Kaçış Ek Paket',
+        'Sleeve Kings Euro',
       ].join('\n'),
     );
+    // Yalnızca sleeve'in SKU'su yazılır; oyunun SKU'su kayıtlı olsa da yazılmaz.
+    expect(input.lineItems.map(({ title, sku }) => ({ title, sku }))).toEqual([
+      { title: 'Flip7 Daha Acımasız', sku: undefined },
+      { title: 'Sleeve Kings Euro', sku: '8809' },
+    ]);
     expect(orderModel.updateMany).toHaveBeenCalledWith(
       { _id: { $in: [1, 2] } },
       {
