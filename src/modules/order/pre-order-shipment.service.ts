@@ -6,6 +6,7 @@ import { toPickupFulfillmentOrders } from '../shopify/shopify.pickup-plan';
 import { ShopifyService } from '../shopify/shopify.service';
 import { AppWebSocketGateway } from '../websocket/websocket.gateway';
 import { AccountingService } from './../accounting/accounting.service';
+import { ACCESSORY_TYPES, accessoryType } from '../shopify/shopifyProductType';
 import { Order } from './order.schema';
 import {
   buildPreOrderShipmentInput,
@@ -83,6 +84,11 @@ export class PreOrderShipmentService {
           groupOrders.map((order) => ({
             title: order.item?.name ?? '',
             quantity: order.quantity,
+            // Etikette yalnızca sleeve'lerin SKU'su istendi; bazı oyunlarda
+            // SKU alanı boşluk ya da deneme değeri.
+            ...(accessoryType(order.item?.name) === ACCESSORY_TYPES.SLEEVE && {
+              sku: order.item?.sku?.trim(),
+            }),
           })),
         );
         shipment = await this.shopifyService.createPreOrderShipmentOrder(input);
