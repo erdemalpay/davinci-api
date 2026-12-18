@@ -1,6 +1,10 @@
 import { HttpException, Logger } from '@nestjs/common';
 import { LoyaltyService, pointsFor, rateFor } from './loyalty.service';
-import { LoyaltyCouponStatus, LoyaltyTransactionType } from './loyalty.schema';
+import {
+  LoyaltyCouponStatus,
+  LoyaltyTransactionSchema,
+  LoyaltyTransactionType,
+} from './loyalty.schema';
 
 jest.mock('../shopify/shopify.service', () => ({
   ShopifyService: class ShopifyService {},
@@ -39,6 +43,7 @@ const setup = (
     reversals?: any[];
     usedCoupon?: any;
     graphql?: jest.Mock;
+    preOrderRow?: any;
   } = {},
 ) => {
   const account = overrides.account ?? null;
@@ -76,6 +81,9 @@ const setup = (
       .fn()
       .mockResolvedValue({ ...settings, ...overrides.settings }),
   });
+  const orderModel = makeModel({
+    exists: jest.fn().mockResolvedValue(overrides.preOrderRow ?? null),
+  });
   const session = {
     withTransaction: jest.fn(async (work) => work()),
     endSession: jest.fn(),
@@ -91,6 +99,7 @@ const setup = (
     transactionModel,
     couponModel,
     settingsModel,
+    orderModel,
     conn as never,
     shopifyService as never,
     websocketGateway as never,
@@ -100,6 +109,7 @@ const setup = (
     accountModel,
     transactionModel,
     couponModel,
+    orderModel,
     shopifyService,
   };
 };
@@ -168,6 +178,36 @@ describe('LoyaltyService.earnForOrder', () => {
 
     expect(await service.earnForOrder(order(fields))).toBeNull();
     expect(accountModel.findOneAndUpdate).not.toHaveBeenCalled();
+  });
+
+  it('gives nothing for a pre-order placed before the program started', async () => {
+    const { service, accountModel, orderModel } = setup({
+      account,
+      preOrderRow: { _id: 1 },
+    });
+
+    expect(
+      await service.earnForOrder(
+        order({ created_at: '2026-12-03T23:59:59+03:00' }),
+      ),
+    ).toBeNull();
+    expect(orderModel.exists).toHaveBeenCalledWith({
+      shopifyOrderId: '5001',
+      isPreOrder: true,
+      status: { $ne: 'cancelled' },
+    });
+    expect(accountModel.findOneAndUpdate).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ['an old order without pre-orders', '2026-11-20T10:00:00+03:00', null],
+    ['a pre-order from 4 December on', '2026-12-04T00:00:00+03:00', { _id: 1 }],
+  ])('still credits %s', async (_label, created_at, preOrderRow) => {
+    const { service, transactionModel } = setup({ account, preOrderRow });
+
+    await service.earnForOrder(order({ created_at }));
+
+    expect(transactionModel.saved[0]).toMatchObject({ change: 37 });
   });
 
   it('ignores a repeated webhook for the same order', async () => {
@@ -531,5 +571,18 @@ describe('LoyaltyService.earnForOrder with tiers', () => {
 
     expect(await service.earnForOrder(order())).toBeNull();
     expect(accountModel.findOneAndUpdate).not.toHaveBeenCalled();
+  });
+});
+
+describe('LoyaltyTransactionSchema indexes', () => {
+  // The production MongoDB (5.0) refuses these in a partial filter and the
+  // index is then never created.
+  it('uses only partial filters MongoDB 5.0 supports', () => {
+    const filters = (LoyaltyTransactionSchema.indexes() as any[])
+      .map(([, options]) => options?.partialFilterExpression)
+      .filter(Boolean);
+
+    expect(filters).toHaveLength(2);
+    expect(JSON.stringify(filters)).not.toMatch(/\$(in|or|ne|nin|not)\b/);
   });
 });

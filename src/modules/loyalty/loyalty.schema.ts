@@ -106,18 +106,26 @@ export class LoyaltyTransaction extends Document {
 
 export const LoyaltyTransactionSchema =
   SchemaFactory.createForClass(LoyaltyTransaction);
-// A webhook retry must never pay the same order twice.
+// A webhook retry must never pay the same order twice. One index per type:
+// MongoDB 5.0 rejects `$in` in a partial filter, and then the index is
+// silently missing.
+LoyaltyTransactionSchema.index(
+  { shopifyOrderId: 1 },
+  {
+    name: 'earn_once_per_order',
+    unique: true,
+    partialFilterExpression: { type: LoyaltyTransactionType.EARN },
+  },
+);
+// Coupons returned from the panel have no order, so only rows with one count.
 LoyaltyTransactionSchema.index(
   { shopifyOrderId: 1, type: 1 },
   {
+    name: 'coupon_return_once_per_order',
     unique: true,
     partialFilterExpression: {
-      type: {
-        $in: [
-          LoyaltyTransactionType.EARN,
-          LoyaltyTransactionType.COUPON_RETURN,
-        ],
-      },
+      type: LoyaltyTransactionType.COUPON_RETURN,
+      shopifyOrderId: { $exists: true },
     },
   },
 );
