@@ -34,6 +34,27 @@ describe('GameRulesService.getRules', () => {
 
   afterEach(() => jest.restoreAllMocks());
 
+  // Da Vinci'nin kendi oyunları için Türkçe kural kitabı src/rulebooks/<bggId>.md'de durur.
+  it('reads the Turkish rulebook without calling Redis or RulesPal', async () => {
+    const { service, redisService } = setup();
+    const get = rulesPal({});
+
+    const rules = await service.getRules(129622, 'Aşk Mektubu');
+    expect(rules?.name).toBe('Aşk Mektubu');
+    expect(rules?.rules).toMatch(/^# Love Letter \(Aşk Mektubu\)/);
+    expect(rules?.faq).toBe('');
+    expect(redisService.get).not.toHaveBeenCalled();
+    expect(get).not.toHaveBeenCalled();
+  });
+
+  // RulesPal'da olmadığı için önbelleğe "kural yok" yazılmış bir oyuna sonradan dosya eklenebilir.
+  it('prefers the Turkish rulebook over a cached RulesPal miss', async () => {
+    const { service } = setup({ rules: null });
+    rulesPal({});
+
+    expect(await service.getRules(129622, 'Aşk Mektubu')).not.toBeNull();
+  });
+
   it('returns cached rules without calling RulesPal', async () => {
     const cached = { name: 'CATAN', rules: 'R', faq: '' };
     const { service } = setup({ rules: cached });
