@@ -88,23 +88,23 @@ describe('buildPreOrderShipmentInput', () => {
     },
   };
 
-  it('#5580: Erdem in kopyasiyla ayni satir, not, etiket ve kargo satiri', () => {
+  it('#5580: her urun ayri 0 TL satiri; not, etiket ve kargo satiri', () => {
     const input = buildPreOrderShipmentInput(source, [
       { title: 'Flip7 Daha Acımasız', quantity: 1 },
       { title: 'Uzaklar Perdenin Ötesinde Ek Paket', quantity: 1 },
       { title: 'Kale Kombo Zindandan Kaçış Ek Paket', quantity: 1 },
     ]);
 
-    const content =
-      'Flip7 Daha Acımasız + Uzaklar Perdenin Ötesinde Ek Paket + Kale Kombo Zindandan Kaçış Ek Paket';
+    const zeroLine = {
+      quantity: 1,
+      priceSet: { shopMoney: { amount: '0.00', currencyCode: 'TRY' } },
+      requiresShipping: true,
+      taxable: false,
+    };
     expect(input.lineItems).toEqual([
-      {
-        title: `Ön Sipariş - 5580 (${content})`,
-        quantity: 1,
-        priceSet: { shopMoney: { amount: '0.00', currencyCode: 'TRY' } },
-        requiresShipping: true,
-        taxable: false,
-      },
+      { title: 'Flip7 Daha Acımasız', ...zeroLine },
+      { title: 'Uzaklar Perdenin Ötesinde Ek Paket', ...zeroLine },
+      { title: 'Kale Kombo Zindandan Kaçış Ek Paket', ...zeroLine },
     ]);
     // Notta ürünler alt alta.
     expect(input.note).toBe(
@@ -138,7 +138,7 @@ describe('buildPreOrderShipmentInput', () => {
     expect(input.shippingAddress).toEqual(source.shippingAddress);
   });
 
-  it('#5801: adet 1 den buyukse basina "2x" yazilir', () => {
+  it('#5801: adet satirda, notta basina "2x" yazilir', () => {
     const input = buildPreOrderShipmentInput(
       { ...source, orderNumber: '5801' },
       [
@@ -154,9 +154,27 @@ describe('buildPreOrderShipmentInput', () => {
         'Kale Kombo Zindandan Kaçış Ek Paket',
       ].join('\n'),
     );
-    expect(input.lineItems[0].title).toBe(
-      'Ön Sipariş - 5801 (2x Flip7 Daha Acımasız + Kale Kombo Zindandan Kaçış Ek Paket)',
+    expect(input.lineItems[0]).toMatchObject({
+      title: 'Flip7 Daha Acımasız',
+      quantity: 2,
+    });
+  });
+
+  it('#8996: SKU satirina yazilir, bos SKU yazilmaz', () => {
+    const input = buildPreOrderShipmentInput(
+      { ...source, orderNumber: '6577' },
+      [
+        { title: 'Kanlı Ay Kolonisi', quantity: 1, sku: '' },
+        { title: 'Mayday - Mini Chimera', quantity: 2, sku: '7045' },
+      ],
     );
+
+    expect(input.lineItems[0]).not.toHaveProperty('sku');
+    expect(input.lineItems[1]).toMatchObject({
+      title: 'Mayday - Mini Chimera',
+      quantity: 2,
+      sku: '7045',
+    });
   });
 });
 
