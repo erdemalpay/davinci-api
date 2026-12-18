@@ -1,6 +1,8 @@
 import { Injectable, Logger } from '@nestjs/common';
 import axios from 'axios';
 import * as config from 'config';
+import * as fs from 'node:fs';
+import * as path from 'node:path';
 import { RedisKeys } from '../redis/redis.dto';
 import { RedisService } from '../redis/redis.service';
 import { ASSISTANT_LIMITS, RULESPAL_API_URL } from './assistant.constants';
@@ -27,6 +29,9 @@ interface RulesPalFaq {
   entries?: { question: string; answer: string }[];
 }
 
+// Da Vinci'nin kendi oyunlarının Türkçe kural kitapları (src/rulebooks, build ile dist/rulebooks).
+const RULEBOOKS_DIR = path.join(__dirname, '..', '..', 'rulebooks');
+
 // RulesPal varsayılan Python kimliğini reddediyor; kendimizi tanıtıyoruz.
 const USER_AGENT = 'DaVinciBoardGame-Assistant/1.0';
 
@@ -51,8 +56,12 @@ export class GameRulesService {
 
   constructor(private readonly redisService: RedisService) {}
 
+  // Türkçe kural kitabı varsa o kullanılır; yoksa RulesPal.
   // RulesPal'a ulaşılamazsa null döner ve önbelleğe yazılmaz; sonraki soruda yeniden denenir.
   async getRules(bggId: number, name: string): Promise<GameRules | null> {
+    const rulebook = await this.readRulebook(bggId);
+    if (rulebook !== null) return { name, rules: rulebook, faq: '' };
+
     const key = `${RedisKeys.AssistantRules}:${bggId}`;
     const cached = await this.readCache(key);
     if (cached) return cached.rules;
@@ -70,6 +79,23 @@ export class GameRulesService {
     if (!rules) this.logger.warn(`No rules on RulesPal for BGG ${bggId}`);
     await this.writeCache(key, { rules });
     return rules;
+  }
+
+  // Dosya yoksa null; önbelleğe alınmaz, disk okuması ucuzdur ve yeni eklenen dosya hemen görünür.
+  private async readRulebook(bggId: number): Promise<string | null> {
+    try {
+      return await fs.promises.readFile(
+        path.join(RULEBOOKS_DIR, `${bggId}.md`),
+        'utf8',
+      );
+    } catch (error) {
+      if (error?.code !== 'ENOENT') {
+        this.logger.warn(
+          `Failed to read rulebook for BGG ${bggId}: ${error?.message}`,
+        );
+      }
+      return null;
+    }
   }
 
   private async fetchRules(
