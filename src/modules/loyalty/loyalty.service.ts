@@ -4,6 +4,8 @@ import { InjectConnection, InjectModel } from '@nestjs/mongoose';
 import { randomInt } from 'node:crypto';
 import { ClientSession, Connection, Model } from 'mongoose';
 import { withSession } from 'src/utils/withSession';
+import { Order } from '../order/order.schema';
+import { OrderStatus } from '../order/order.dto';
 import { ShopifyService } from '../shopify/shopify.service';
 import { RoleEnum } from '../user/user.dto';
 import { User } from '../user/user.schema';
@@ -38,6 +40,9 @@ const COUPON_CODE_PREFIX = 'PUAN-';
 // No 0/O or 1/I so a code read out loud can't be mistyped.
 const COUPON_CODE_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
 const DAY_MS = 24 * 60 * 60 * 1000;
+// Orders with a pre-order item placed before the program started (4 December
+// 2026, Istanbul) earn nothing, even when they ship later.
+const PRE_ORDERS_EARN_SINCE = new Date('2026-12-04T00:00:00+03:00');
 
 type TransactionFields = Partial<
   Pick<
@@ -121,6 +126,8 @@ export class LoyaltyService {
     private readonly couponModel: Model<LoyaltyCoupon>,
     @InjectModel(LoyaltySettings.name)
     private readonly settingsModel: Model<LoyaltySettings>,
+    @InjectModel(Order.name)
+    private readonly orderModel: Model<Order>,
     @InjectConnection() private readonly conn: Connection,
     private readonly shopifyService: ShopifyService,
     private readonly websocketGateway: AppWebSocketGateway,
@@ -482,6 +489,20 @@ export class LoyaltyService {
     }
   }
 
+  /**
+   * Placed before the program started, with a pre-order item. The panel rows
+   * keep their isPreOrder stamp after the product stops being a pre-order.
+   */
+  private async isPreOrderBeforeProgram(order: any): Promise<boolean> {
+    if (!(new Date(order?.created_at) < PRE_ORDERS_EARN_SINCE)) return false;
+    const row = await this.orderModel.exists({
+      shopifyOrderId: String(order.id),
+      isPreOrder: true,
+      status: { $ne: OrderStatus.CANCELLED },
+    });
+    return Boolean(row);
+  }
+
   /** Points for a fulfilled order: rate % of the order after discounts and refunds, without shipping. */
   async earnForOrder(order: any) {
     const settings = await this.getSettings();
@@ -496,6 +517,7 @@ export class LoyaltyService {
       order?.current_subtotal_price ?? order?.subtotal_price,
     );
     if (orderAmount <= 0) return null;
+    if (await this.isPreOrderBeforeProgram(order)) return null;
 
     // Corporate customers (tagged) earn nothing. With tiers the rate comes
     // from what the customer paid in the window, this order included.

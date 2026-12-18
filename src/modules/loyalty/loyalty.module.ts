@@ -1,6 +1,7 @@
 import { Module } from '@nestjs/common';
 import { MongooseModule } from '@nestjs/mongoose';
 import { createAutoIncrementConfig } from 'src/lib/autoIncrement';
+import { Order, OrderSchema } from '../order/order.schema';
 import { ShopifyModule } from '../shopify/shopify.module';
 import { WebSocketModule } from '../websocket/websocket.module';
 import {
@@ -32,6 +33,7 @@ import { ShopifyAppProxyGuard } from '../shopify/shopify-app-proxy.guard';
         LoyaltyTransactionSchema,
       ),
       createAutoIncrementConfig(LoyaltyCoupon.name, LoyaltyCouponSchema),
+      createAutoIncrementConfig(Order.name, OrderSchema),
       { name: LoyaltySettings.name, useFactory: () => LoyaltySettingsSchema },
     ]),
   ],
