@@ -1083,6 +1083,7 @@ export class ButtonCallAssignmentService {
       ...(fromDuty !== planned && { coveringFor: planned }),
     });
     await this.endDutyForMiddleman(duty!, hour);
+    this.websocketGateway.emitMiddlemanChanged();
   }
 
   // The upstairs duty, when free, may take the middle so that it isn't left
@@ -1102,7 +1103,6 @@ export class ButtonCallAssignmentService {
       { _id: duty._id, finishHour: { $exists: false } },
       { $set: { finishHour: hour } },
     );
-    this.websocketGateway.emitMiddlemanChanged();
     this.websocketGateway.emitUpstairsDutyChanged();
   }
 
