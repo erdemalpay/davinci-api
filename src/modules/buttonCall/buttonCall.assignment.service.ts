@@ -114,9 +114,12 @@ import { breakStartLockKey, withKeyedLock } from 'src/utils/keyedLock';
 // middleman also gets a downstairs service call right away and a game
 // master call that has waited 3 minutes. A middleman who goes to a call
 // (assigned or taken over) or becomes busy (a break, a payment, ...) is
-// away: the first game master left free with no call to take (not the
-// upstairs duty) stands in until they're back. Someone who ends the role
-// by hand gets calls like anyone else while a stand-in keeps it for them.
+// away: the first game master left free with no call to take stands in
+// until they're back. The upstairs duty stands in only when nobody else is
+// free, so that the middle isn't left empty: their duty ends meanwhile and
+// goes to the next one left free (see updateUpstairsDuty). Someone who ends
+// the role by hand gets calls like anyone else while a stand-in keeps it for
+// them.
 // There is no middleman from 22:00.
 //
 // The upstairs duty ("Üstçü") gets the upstairs tables' game master and
@@ -462,8 +465,9 @@ export class ButtonCallAssignmentService {
     return undefined;
   }
 
-  // Whoever is on the upstairs duty now. They never take the middleman
-  // role, and the middleman never gets the duty.
+  // Whoever is on the upstairs duty now. The middleman never gets the duty;
+  // the duty takes the middleman role only when nobody else is free (see
+  // dutyStandIn).
   private async findUpstairsDutyUserId(location: number, date: string) {
     const duty = await this.upstairsDutyModel
       .findOne({ location, date, finishHour: { $exists: false } })
@@ -648,7 +652,7 @@ export class ButtonCallAssignmentService {
 
   // The first game master left free once the waiting calls are assigned
   // stands in for a middleman away on a call or busy; the one who waited
-  // longest when several are. Not the upstairs duty.
+  // longest when several are. The upstairs duty only when nobody else is.
   private async fillFreeMiddlemanRoles(date: string) {
     const away = await this.middlemanModel
       .find({
@@ -664,16 +668,20 @@ export class ButtonCallAssignmentService {
         .findOne({ location, date, finishHour: { $exists: false } })
         .select('user')
         .lean();
-      const free = (
+      const candidates = (
         await this.findCandidates(location, date, nowHour(), [])
       ).filter(
         (c) =>
           (c.role === RoleEnum.GAMEMASTER || c.role === RoleEnum.GAMEMANAGER) &&
           c.userId !== middlemanId &&
-          c.userId !== String(record.user) &&
-          (!duty || c.userId !== String(duty.user)),
+          c.userId !== String(record.user),
       );
-      if (free.length === 0) continue;
+      const free = candidates.filter(
+        (c) => !duty || c.userId !== String(duty.user),
+      );
+      const fromDuty =
+        free.length === 0 ? this.dutyStandIn(duty, candidates) : undefined;
+      if (free.length === 0 && !fromDuty) continue;
       const hour = cafeHour(false);
       const ended = await this.middlemanModel.updateOne(
         { _id: record._id, finishHour: { $exists: false } },
@@ -681,13 +689,14 @@ export class ButtonCallAssignmentService {
       );
       if (ended.modifiedCount === 0) continue;
       await this.middlemanModel.create({
-        user: best(free).userId,
+        user: fromDuty ?? best(free).userId,
         location,
         date,
         startHour: hour,
         coveringFor: middlemanId,
         coveringCall: record.awayOnCall,
       });
+      if (fromDuty) await this.endDutyForMiddleman(duty!, hour);
       this.websocketGateway.emitMiddlemanChanged();
     }
   }
@@ -1046,15 +1055,55 @@ export class ButtonCallAssignmentService {
         c.userId !== planned &&
         (!duty || c.userId !== String(duty.user)),
     );
-    if (standIns.length === 0) return;
+    if (standIns.length > 0) {
+      await this.middlemanModel.create({
+        user: best(standIns).userId,
+        location,
+        date,
+        startHour: hour,
+        coveringFor: planned,
+      });
+      this.websocketGateway.emitMiddlemanChanged();
+      return;
+    }
+    // Nobody else is free: the upstairs duty takes the middle, as the day's
+    // middleman if they are the planned one.
+    const fromDuty =
+      duty &&
+      gameMasters.includes(String(duty.user)) &&
+      !(await this.isBusyWithCalls(String(duty.user), date))
+        ? this.dutyStandIn(duty, free)
+        : undefined;
+    if (!fromDuty) return;
     await this.middlemanModel.create({
-      user: best(standIns).userId,
+      user: fromDuty,
       location,
       date,
       startHour: hour,
-      coveringFor: planned,
+      ...(fromDuty !== planned && { coveringFor: planned }),
     });
+    await this.endDutyForMiddleman(duty!, hour);
+  }
+
+  // The upstairs duty, when free, may take the middle so that it isn't left
+  // empty.
+  private dutyStandIn(
+    duty: { user: unknown } | null,
+    free: AssignmentCandidate[],
+  ) {
+    const dutyId = duty ? String(duty.user) : undefined;
+    return dutyId && free.some((c) => c.userId === dutyId) ? dutyId : undefined;
+  }
+
+  // The middle comes first: the upstairs duty who takes it leaves the duty,
+  // which starts again with the next one left free (see updateUpstairsDuty).
+  private async endDutyForMiddleman(duty: { _id?: unknown }, hour: string) {
+    await this.upstairsDutyModel.updateOne(
+      { _id: duty._id, finishHour: { $exists: false } },
+      { $set: { finishHour: hour } },
+    );
     this.websocketGateway.emitMiddlemanChanged();
+    this.websocketGateway.emitUpstairsDutyChanged();
   }
 
   // Starts or ends the upstairs duty of each location with people in the
