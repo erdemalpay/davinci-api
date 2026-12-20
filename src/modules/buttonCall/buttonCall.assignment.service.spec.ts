@@ -1246,10 +1246,15 @@ describe('ButtonCallAssignmentService upstairs duty and middleman', () => {
       ...model(middlemen, middleman),
       create: jest.fn(async (doc: unknown) => doc),
       exists: jest.fn(async () => null),
+      updateOne: jest.fn(async () => ({ modifiedCount: 1 })),
     };
     const userModel = {
       ...model([]),
       exists: jest.fn(async () => ({ _id: 'kadir' })),
+    };
+    const upstairsDutyModel = {
+      ...model([], duty),
+      updateOne: jest.fn(async () => ({ modifiedCount: 1 })),
     };
     const service = new ButtonCallAssignmentService(
       model([]) as never,
@@ -1264,14 +1269,15 @@ describe('ButtonCallAssignmentService upstairs duty and middleman', () => {
       {
         emitButtonCallChanged: jest.fn(),
         emitMiddlemanChanged: jest.fn(),
+        emitUpstairsDutyChanged: jest.fn(),
       } as never,
       model([], null) as never,
       model([]) as never,
-      model([], duty) as never,
+      upstairsDutyModel as never,
       { emit: jest.fn() } as never,
       { findOne: () => ({ lean: async () => null }) } as never,
     );
-    return { service, middlemanModel };
+    return { service, middlemanModel, upstairsDutyModel };
   }
 
   const candidate = (userId: string, lastActivity: number) => ({
@@ -1329,6 +1335,106 @@ describe('ButtonCallAssignmentService upstairs duty and middleman', () => {
     expect(middlemanModel.create).toHaveBeenCalledWith(
       expect.objectContaining({ user: 'ceren', coveringFor: 'kemal' }),
     );
+  });
+
+  describe('the upstairs duty keeps the middle from staying empty', () => {
+    const duty = { _id: 7, user: 'kagan' };
+    const dutyEnded = expect.objectContaining({
+      $set: { finishHour: expect.any(String) },
+    });
+
+    const planWithPlannedBusy = (s: any, free: unknown[]) => {
+      jest
+        .spyOn(s, 'findGameMastersInCafe')
+        .mockResolvedValue(['sarp', 'kagan', 'kemal']);
+      jest.spyOn(s, 'ensureMiddlemanPlan').mockResolvedValue('sarp');
+      jest.spyOn(s, 'findCandidates').mockResolvedValue(free);
+      jest.spyOn(s, 'findRestingMiddlemen').mockResolvedValue(new Set());
+      jest.spyOn(s, 'isBusyWithCalls').mockResolvedValue(false);
+    };
+
+    it('stands in when nobody else is free and leaves the duty', async () => {
+      const { service, middlemanModel, upstairsDutyModel } = build({ duty });
+      const s = service as any;
+      planWithPlannedBusy(s, [candidate('kagan', 0)]);
+
+      await s.startPlannedMiddleman(location, date);
+
+      expect(middlemanModel.create).toHaveBeenCalledWith(
+        expect.objectContaining({ user: 'kagan', coveringFor: 'sarp' }),
+      );
+      expect(upstairsDutyModel.updateOne).toHaveBeenCalledWith(
+        { _id: 7, finishHour: { $exists: false } },
+        dutyEnded,
+      );
+    });
+
+    it('stays on duty while someone else is free', async () => {
+      const { service, middlemanModel, upstairsDutyModel } = build({ duty });
+      const s = service as any;
+      planWithPlannedBusy(s, [candidate('kagan', 0), candidate('kemal', 100)]);
+
+      await s.startPlannedMiddleman(location, date);
+
+      expect(middlemanModel.create).toHaveBeenCalledWith(
+        expect.objectContaining({ user: 'kemal', coveringFor: 'sarp' }),
+      );
+      expect(upstairsDutyModel.updateOne).not.toHaveBeenCalled();
+    });
+
+    it("doesn't take the middle while busy with a call", async () => {
+      const { service, middlemanModel } = build({ duty });
+      const s = service as any;
+      planWithPlannedBusy(s, [candidate('kagan', 0)]);
+      s.isBusyWithCalls.mockImplementation(
+        async (userId: string) => userId === 'kagan',
+      );
+
+      await s.startPlannedMiddleman(location, date);
+
+      expect(middlemanModel.create).not.toHaveBeenCalled();
+    });
+
+    it('becomes the middleman when they are the planned one', async () => {
+      const { service, middlemanModel, upstairsDutyModel } = build({
+        duty: { _id: 7, user: 'sarp' },
+      });
+      const s = service as any;
+      planWithPlannedBusy(s, [candidate('sarp', 0)]);
+
+      await s.startPlannedMiddleman(location, date);
+
+      expect(middlemanModel.create).toHaveBeenCalledWith(
+        expect.not.objectContaining({ coveringFor: expect.anything() }),
+      );
+      expect(middlemanModel.create).toHaveBeenCalledWith(
+        expect.objectContaining({ user: 'sarp' }),
+      );
+      expect(upstairsDutyModel.updateOne).toHaveBeenCalled();
+    });
+
+    it('stands in for a middleman away on a break', async () => {
+      const { service, middlemanModel, upstairsDutyModel } = build({
+        duty,
+        middlemen: [
+          { _id: 3, user: 'sarp', location, date, awayOnBreak: 9032 },
+        ],
+      });
+      const s = service as any;
+      jest
+        .spyOn(s, 'findCandidates')
+        .mockResolvedValue([candidate('kagan', 0)]);
+
+      await s.fillFreeMiddlemanRoles(date);
+
+      expect(middlemanModel.create).toHaveBeenCalledWith(
+        expect.objectContaining({ user: 'kagan', coveringFor: 'sarp' }),
+      );
+      expect(upstairsDutyModel.updateOne).toHaveBeenCalledWith(
+        { _id: 7, finishHour: { $exists: false } },
+        dutyEnded,
+      );
+    });
   });
 
   describe('last resort', () => {
