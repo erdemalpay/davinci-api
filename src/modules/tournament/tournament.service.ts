@@ -92,9 +92,12 @@ const RULE_FIELDS = [
   'advanceCount',
   'advancePerTable',
   'thirdPlaceMatch',
-  'tiebreaker',
-  'scoreCap',
 ];
+
+// Sadece puanı eşit olanların sırasını belirler, sıralama her okumada yeniden hesaplanır;
+// kurulmuş masalar ve verilmiş puanlar değişmediği için puan turları bitip eleme kurulana
+// kadar değiştirilebilir (elemeye kimin kaldığı bu sıraya göre belirlenir)
+const TIEBREAK_FIELDS = ['tiebreaker', 'scoreCap'];
 
 // Girilmemiş (undefined/null) değer de geçersiz sayılır
 const isAtLeast = (value: number | undefined | null, min: number) =>
@@ -164,7 +167,7 @@ export class TournamentService {
   // ─── Turnuva ─────────────────────────────────────────────────────────────────
 
   // Her turnuvaya başvuru (tüm kayıtlar) ve katılımcı (turnuvaya alınan
-  // herkes) sayısı eklenir.
+  // herkes) sayısı ile elemenin kurulup kurulmadığı eklenir.
   async findAll() {
     const tournaments = await this.tournamentModel
       .find({ isDeleted: { $ne: true } })
@@ -179,14 +182,21 @@ export class TournamentService {
       ]);
       return new Map(rows.map((r) => [r._id, r.count]));
     };
-    const [registrations, participants] = await Promise.all([
+    const [registrations, participants, withElimination] = await Promise.all([
       countBy(this.registrationModel),
       countBy(this.participantModel),
+      this.matchModel
+        .distinct('tournamentId', {
+          tournamentId: { $in: ids },
+          stage: MatchStage.ELIMINATION,
+        })
+        .exec(),
     ]);
     return tournaments.map((t) => ({
       ...t,
       registrationCount: registrations.get(t._id) ?? 0,
       participantCount: participants.get(t._id) ?? 0,
+      hasElimination: withElimination.includes(t._id),
     }));
   }
 
@@ -204,6 +214,15 @@ export class TournamentService {
     if (touchesRules && tournament.status !== TournamentStatus.NOT_STARTED)
       throw new BadRequestException(
         'Turnuva başladıktan sonra kurallar değiştirilemez',
+      );
+    if (
+      tournament.status !== TournamentStatus.NOT_STARTED &&
+      TIEBREAK_FIELDS.some((field) => field in updates) &&
+      (tournament.status === TournamentStatus.FINISHED ||
+        (await this.hasEliminationMatches(id)))
+    )
+      throw new BadRequestException(
+        'Puan turları bittikten sonra eşitlik kuralı değiştirilemez',
       );
     if (touchesRules)
       this.assertValidRules({
@@ -1266,13 +1285,16 @@ export class TournamentService {
   // Geç gelen puan turlarına her an eklenebilir ve sonraki turdan itibaren eşleşir; elemede
   // masalar bir önceki turdan çıkanlarla kurulduğu için yeni oyuncunun yeri yoktur.
   private async assertCanAddParticipants(tournamentId: number) {
-    const hasElimination = await this.matchModel
-      .exists({ tournamentId, stage: MatchStage.ELIMINATION })
-      .exec();
-    if (hasElimination)
+    if (await this.hasEliminationMatches(tournamentId))
       throw new BadRequestException(
         'Eleme başladıktan sonra katılımcı eklenemez',
       );
+  }
+
+  private hasEliminationMatches(tournamentId: number) {
+    return this.matchModel
+      .exists({ tournamentId, stage: MatchStage.ELIMINATION })
+      .exec();
   }
 
   // Catan eşleşme planında lig turları numaraya göre kurulur. Numarası olmayan aktif katılımcılar

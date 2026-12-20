@@ -409,6 +409,32 @@ describe('TournamentService.update', () => {
     );
   });
 
+  it('puan turları sürerken eşitlik kuralını değiştirebilir', async () => {
+    const { service, tournamentModel } = createService({
+      tournament: { ...baseTournament, status: TournamentStatus.ONGOING },
+    });
+    const updates = { tiebreaker: Tiebreaker.SCORE, scoreCap: 10 };
+    await service.update(1, updates);
+    expect(tournamentModel.findByIdAndUpdate).toHaveBeenCalledWith(1, updates, {
+      new: true,
+    });
+  });
+
+  it.each([
+    ['eleme kurulduysa', TournamentStatus.ONGOING, { _id: 1 }],
+    ['turnuva bittiyse', TournamentStatus.FINISHED, null],
+  ])('%s eşitlik kuralını değiştirtmez', async (_, status, exists) => {
+    const { service } = createService({
+      tournament: { ...baseTournament, status },
+      exists,
+    });
+    await expect(
+      service.update(1, { tiebreaker: Tiebreaker.SCORE }),
+    ).rejects.toThrow(
+      'Puan turları bittikten sonra eşitlik kuralı değiştirilemez',
+    );
+  });
+
   it('başladıktan sonra kural dışı alanları değiştirebilir', async () => {
     const { service, tournamentModel } = createService({
       tournament: { ...baseTournament, status: TournamentStatus.ONGOING },
