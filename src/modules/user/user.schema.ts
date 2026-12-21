@@ -81,6 +81,13 @@ export class User extends Document {
   @Prop({ type: Boolean })
   noUpstairsDuty?: boolean;
 
+  // Weekdays (0 = Sunday … 6 = Saturday) on which the system makes them the
+  // upstairs duty ("Üstçü") as soon as they're in the cafe, for as long as
+  // they're there: no rotation, whatever the number of upstairs tables, and
+  // never the day's middleman.
+  @Prop({ type: [Number] })
+  upstairsDutyWeekdays?: number[];
+
   @Prop({ type: String })
   birthDate: Date;
 
