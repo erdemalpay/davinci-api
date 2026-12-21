@@ -381,6 +381,17 @@ const isLongGmCall = (call: OpenCallInfo) =>
   call.type === ButtonCallTypeEnum.GAMEMASTERCALL &&
   call.gmCallReason !== GmCallReasonEnum.QUESTION;
 
+// Whether today is one of their fixed upstairs duty weekdays (date is the
+// cafe day, yyyy-MM-dd).
+export function isFixedUpstairsDutyDay(
+  weekdays: number[] | undefined,
+  date: string,
+) {
+  if (!weekdays?.length) return false;
+  const [y, m, d] = date.split('-').map(Number);
+  return weekdays.includes(new Date(Date.UTC(y, m - 1, d)).getUTCDay());
+}
+
 // The most calls the upstairs duty holds at once.
 export const UPSTAIRS_DUTY_MAX_CALLS = 5;
 
