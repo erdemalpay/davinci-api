@@ -19,6 +19,8 @@ import { CheckoutModule } from './modules/checkout/checkout.module';
 import { ConcurrencyLogModule } from './modules/concurrency-log/concurrency-log.module';
 import { IntegrationRequestLogModule } from './modules/integration-request-log/integration-request-log.module';
 import { ConsumerModule } from './modules/consumer/consumer.module';
+import { CustomerAccountModule } from './modules/customer-account/customer-account.module';
+import { CustomerOrderModule } from './modules/customer-order/customer-order.module';
 import { CustomerPopupModule } from './modules/customer-popup/customer-popup.module';
 import { EventCalendarModule } from './modules/event-calendar/event-calendar.module';
 import { GroupEventModule } from './modules/group-event/group-event.module';
@@ -120,6 +122,8 @@ const modules = [
   VisitModule,
   AccountingModule,
   CheckoutModule,
+  CustomerAccountModule,
+  CustomerOrderModule,
   CustomerPopupModule,
   EventQrModule,
   AssistantModule,

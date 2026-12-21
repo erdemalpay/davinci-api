@@ -1,14 +1,10 @@
 import { Body, Controller, Get, Post, Req } from '@nestjs/common';
 import { Request } from 'express';
+import { clientIp } from 'src/lib/clientIp';
 import { Public } from '../auth/public.decorator';
 import { AssistantGuardService } from './assistant-guard.service';
 import { ChatDto } from './assistant.dto';
 import { AssistantService } from './assistant.service';
-
-// API Cloudflare arkasında: bu başlığı Cloudflare yazar, istemci değiştiremez.
-// x-forwarded-for kullanılmaz, çünkü ilk değerini istemci belirleyebilir.
-const clientIp = (req: Request): string =>
-  req.header('cf-connecting-ip') ?? req.ip;
 
 @Controller('/assistant')
 export class AssistantController {
