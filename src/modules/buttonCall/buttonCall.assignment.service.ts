@@ -468,13 +468,31 @@ export class ButtonCallAssignmentService {
 
   // Whoever is on the upstairs duty now. The middleman never gets the duty;
   // the duty takes the middleman role only when nobody else is free (see
-  // dutyStandIn).
+  // dutyStandIn), and never on their fixed duty day (see findFixedDutyIds).
   private async findUpstairsDutyUserId(location: number, date: string) {
     const duty = await this.upstairsDutyModel
       .findOne({ location, date, finishHour: { $exists: false } })
       .select('user')
       .lean();
     return duty ? String(duty.user) : undefined;
+  }
+
+  // Those of the given users whose fixed upstairs duty day it is. The system
+  // never makes them the middleman that day, not even as a stand-in when
+  // nobody else is free: the middle may stay empty for a while.
+  private async findFixedDutyIds(userIds: string[], date: string) {
+    const users = await this.userModel
+      .find({
+        _id: { $in: [...new Set(userIds)] },
+        'upstairsDutyWeekdays.0': { $exists: true },
+      })
+      .select('_id upstairsDutyWeekdays')
+      .lean();
+    return new Set(
+      users
+        .filter((u) => isFixedUpstairsDutyDay(u.upstairsDutyWeekdays, date))
+        .map((u) => u._id as string),
+    );
   }
 
   // Upstairs tables open now, an event table counting its tables.
@@ -522,11 +540,18 @@ export class ButtonCallAssignmentService {
     if (!middleman || (call.declinedBy ?? []).includes(middlemanId)) {
       return undefined;
     }
-    const dutyId = await this.findUpstairsDutyUserId(call.location, call.date);
+    const [dutyId, fixedDuty] = await Promise.all([
+      this.findUpstairsDutyUserId(call.location, call.date),
+      this.findFixedDutyIds(
+        candidates.map((c) => c.userId),
+        call.date,
+      ),
+    ]);
     const standIns = candidates.filter(
       (c) =>
         (c.role === RoleEnum.GAMEMASTER || c.role === RoleEnum.GAMEMANAGER) &&
-        c.userId !== dutyId,
+        c.userId !== dutyId &&
+        !fixedDuty.has(c.userId),
     );
     if (standIns.length === 0) {
       return undefined;
@@ -669,13 +694,17 @@ export class ButtonCallAssignmentService {
         .findOne({ location, date, finishHour: { $exists: false } })
         .select('user')
         .lean();
-      const candidates = (
-        await this.findCandidates(location, date, nowHour(), [])
-      ).filter(
+      const found = await this.findCandidates(location, date, nowHour(), []);
+      const fixedDuty = await this.findFixedDutyIds(
+        found.map((c) => c.userId),
+        date,
+      );
+      const candidates = found.filter(
         (c) =>
           (c.role === RoleEnum.GAMEMASTER || c.role === RoleEnum.GAMEMANAGER) &&
           c.userId !== middlemanId &&
-          c.userId !== String(record.user),
+          c.userId !== String(record.user) &&
+          !fixedDuty.has(c.userId),
       );
       const free = candidates.filter(
         (c) => !duty || c.userId !== String(duty.user),
@@ -921,18 +950,9 @@ export class ButtonCallAssignmentService {
     const scheduled = findMiddlemanHoursStaff(slots, locationShifts);
     // Not someone on their fixed upstairs duty day: they never take the
     // middleman role that day (a plan set by hand stays).
-    const fixedDuty = new Set(
-      (
-        await this.userModel
-          .find({
-            _id: { $in: [...new Set([...gameMastersInCafe, ...scheduled])] },
-            'upstairsDutyWeekdays.0': { $exists: true },
-          })
-          .select('_id upstairsDutyWeekdays')
-          .lean()
-      )
-        .filter((u) => isFixedUpstairsDutyDay(u.upstairsDutyWeekdays, date))
-        .map((u) => u._id as string),
+    const fixedDuty = await this.findFixedDutyIds(
+      [...gameMastersInCafe, ...scheduled],
+      date,
     );
     const working = (id: string) =>
       !leftIds.has(id) &&
@@ -1055,7 +1075,16 @@ export class ButtonCallAssignmentService {
         .lean(),
       this.findRestingMiddlemen(location, date),
     ]);
-    const free = candidates.filter((c) => !resting.has(c.userId));
+    const fixedDuty = await this.findFixedDutyIds(
+      candidates.map((c) => c.userId),
+      date,
+    );
+    // Someone on their fixed upstairs duty day only when planned by hand.
+    const free = candidates.filter(
+      (c) =>
+        !resting.has(c.userId) &&
+        (c.userId === planned || !fixedDuty.has(c.userId)),
+    );
     const hour = cafeHour(false);
     const plannedIsFree =
       free.some((c) => c.userId === planned) &&
