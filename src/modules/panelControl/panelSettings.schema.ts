@@ -18,6 +18,10 @@ export class PanelSettings extends Document {
 
   @Prop({ required: false, type: Number, default: 5 })
   assistantDailyBudgetUsd: number;
+
+  // Müşteriler mobil uygulamadan masalarına sipariş verebilir.
+  @Prop({ required: false, type: Boolean, default: false })
+  isAppOrderingEnabled: boolean;
 }
 
 export const PanelSettingsSchema = SchemaFactory.createForClass(PanelSettings);

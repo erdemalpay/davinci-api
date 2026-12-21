@@ -11,6 +11,7 @@ export class CreatePanelSettingsDto {
   isHoliday: boolean;
   isVisitEntryDisabled: boolean;
   isAssistantEnabled?: boolean;
+  isAppOrderingEnabled?: boolean;
   assistantDailyBudgetUsd?: number;
 }
 

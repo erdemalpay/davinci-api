@@ -130,6 +130,13 @@ export class Order extends Document {
   @Prop({ required: false, type: String })
   activityPlayer: string;
 
+  // Mobil uygulamadan müşterinin kendisi verdiyse: hesabı ve adı.
+  @Prop({ required: false, type: Number })
+  customerAccount?: number;
+
+  @Prop({ required: false, type: String })
+  customerName?: string;
+
   // Ordered "with the food": stays pending until the table's food is ready.
   @Prop({ required: false, type: Boolean })
   waitsForFood: boolean;
@@ -457,6 +464,11 @@ OrderSchema.index({ location: 1, createdAt: -1 });
 OrderSchema.index({ location: 1, status: 1 });
 // For findQueryOrders() - createdBy queries with sorting
 OrderSchema.index({ createdBy: 1, createdAt: -1 });
+// Mobil uygulamada müşterinin siparişleri; panel siparişleri yer tutmaz.
+OrderSchema.index(
+  { customerAccount: 1, createdAt: -1 },
+  { partialFilterExpression: { customerAccount: { $exists: true } } },
+);
 // For findQueryOrders() - isIkasPickUp queries (special case)
 OrderSchema.index({ ikasCustomer: 1, status: 1 });
 // For findSummaryDiscountTotal() - discount queries with date and location

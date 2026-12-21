@@ -12,6 +12,9 @@
   "app": {
     "port": 4000
   },
+  "customerLogin": {
+    "testCode": "111111"
+  },
   "panel": {
     "host": "http://localhost:3000"
   },
