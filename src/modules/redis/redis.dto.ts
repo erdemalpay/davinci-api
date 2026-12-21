@@ -41,4 +41,5 @@ export enum RedisKeys {
   AssistantRate = 'assistant-rate',
   AssistantSpend = 'assistant-spend',
   AssistantRules = 'assistant-rules',
+  CustomerLoginCodes = 'customer-login-codes',
 }

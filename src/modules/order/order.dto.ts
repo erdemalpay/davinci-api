@@ -202,6 +202,10 @@ export class CreateOrderDto {
   @IsString()
   activityPlayer?: string;
 
+  // Yalnızca müşteri uygulaması siparişlerinde, sunucu doldurur.
+  customerAccount?: number;
+  customerName?: string;
+
   @IsOptional()
   @ValidateNested()
   @Type(() => IkasCustomerDto)

@@ -341,6 +341,23 @@ export class TableService {
     return this.tableModel.findById(id);
   }
 
+  // Müşterinin oturduğu, hesabı açık masa. Gel-al ve online kayıtlar hariç.
+  async findOpenTableByName(
+    location: number,
+    date: string,
+    name: string,
+  ): Promise<Table | null> {
+    return this.tableModel.findOne({
+      location,
+      date,
+      finishHour: { $exists: false },
+      status: { $ne: TableStatus.CANCELLED },
+      type: { $nin: [TableTypes.TAKEOUT, TableTypes.ONLINE] },
+      isOnlineSale: { $ne: true },
+      $or: [{ name }, { tables: name }],
+    });
+  }
+
   async findByQuery(query: Partial<TableDto>): Promise<Table | undefined> {
     return this.tableModel.findOne(query);
   }

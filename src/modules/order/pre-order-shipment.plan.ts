@@ -31,7 +31,7 @@ export type ShipmentFulfilledPayload = {
   }[];
 };
 
-export type ShipmentLine = { title: string; quantity: number };
+export type ShipmentLine = { title: string; quantity: number; sku?: string };
 
 export type ShipmentAddress = {
   firstName?: string;
@@ -67,6 +67,7 @@ export type PreOrderShipmentOrderInput = {
   lineItems: {
     title: string;
     quantity: number;
+    sku?: string;
     priceSet: ZeroMoney;
     requiresShipping: boolean;
     taxable: boolean;
@@ -135,8 +136,9 @@ function formatShipmentLine(line: ShipmentLine): string {
 }
 
 /**
- * Erdem'in Connector App ile açtığı kopyaların aynısı; tek fark notta ürünlerin
- * alt alta yazılması. Ürün satırı başlığı tek satır kalır.
+ * Erdem'in Connector App ile açtığı kopyaların panel karşılığı. Her ürün ayrı
+ * 0 TL satırı: 14 Aralık'ta tek satırdaki ürünler etikette yan yana çıktı ve
+ * sleeve'lerin SKU'su görünmedi. Satırlar varyanta bağlanmaz, stoktan düşmez.
  */
 export function buildPreOrderShipmentInput(
   source: ShipmentSource,
@@ -163,17 +165,14 @@ export function buildPreOrderShipmentInput(
     ...(source.shippingAddress
       ? { shippingAddress: source.shippingAddress }
       : {}),
-    lineItems: [
-      {
-        title: `Ön Sipariş - ${source.orderNumber} (${formattedLines.join(
-          ' + ',
-        )})`,
-        quantity: 1,
-        priceSet: zero,
-        requiresShipping: true,
-        taxable: false,
-      },
-    ],
+    lineItems: lines.map((line) => ({
+      title: line.title,
+      quantity: line.quantity,
+      ...(line.sku ? { sku: line.sku } : {}),
+      priceSet: zero,
+      requiresShipping: true,
+      taxable: false,
+    })),
     shippingLines: [{ title: 'Ücretsiz Kargo', priceSet: zero }],
   };
 }
