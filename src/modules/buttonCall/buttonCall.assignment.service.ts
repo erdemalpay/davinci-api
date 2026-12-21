@@ -57,6 +57,7 @@ import {
   hourToSeconds,
   isMiddlemanHours,
   isRestingAfterMiddleman,
+  isFixedUpstairsDutyDay,
   isUpstairsTableName,
   leavingTooSoonFor,
   LAST_RESORT_AFTER_WAITING_SECONDS,
@@ -940,10 +941,31 @@ export class ButtonCallAssignmentService {
       this.findLeftUserIds(location, date),
     ]);
     const scheduled = findMiddlemanHoursStaff(slots, locationShifts);
+    // Not someone on their fixed upstairs duty day: they never take the
+    // middleman role that day (a plan set by hand stays).
+    const fixedDuty = new Set(
+      (
+        await this.userModel
+          .find({
+            _id: { $in: [...new Set([...gameMastersInCafe, ...scheduled])] },
+            'upstairsDutyWeekdays.0': { $exists: true },
+          })
+          .select('_id upstairsDutyWeekdays')
+          .lean()
+      )
+        .filter((u) => isFixedUpstairsDutyDay(u.upstairsDutyWeekdays, date))
+        .map((u) => u._id as string),
+    );
     const working = (id: string) =>
       !leftIds.has(id) &&
       (gameMastersInCafe.includes(id) || scheduled.includes(id));
-    if (plan && working(String(plan.user))) return String(plan.user);
+    if (
+      plan &&
+      working(String(plan.user)) &&
+      (plan.source !== MiddlemanPlanSource.AUTO ||
+        !fixedDuty.has(String(plan.user)))
+    )
+      return String(plan.user);
 
     const pool = await this.userModel
       .find({
@@ -955,7 +977,7 @@ export class ButtonCallAssignmentService {
       .lean();
     const candidates = pool
       .map((u) => u._id as string)
-      .filter((id) => working(id));
+      .filter((id) => working(id) && !fixedDuty.has(id));
     const knownGames = new Map(
       pool.map((u) => [u._id as string, u.userGames?.length ?? 0]),
     );
@@ -1166,9 +1188,41 @@ export class ButtonCallAssignmentService {
         active: true,
         role: { $in: [RoleEnum.GAMEMASTER, RoleEnum.GAMEMANAGER] },
       })
-      .select('_id')
+      .select('_id upstairsDutyWeekdays')
       .lean();
     const gameMasterIds = gameMasters.map((u) => u._id as string);
+
+    // Someone whose fixed upstairs duty day it is takes the duty as soon as
+    // they're in the cafe and keeps it while they're there (the first to
+    // check in if there are several).
+    const fixed = gameMasters
+      .filter((u) => isFixedUpstairsDutyDay(u.upstairsDutyWeekdays, date))
+      .map((u) => u._id as string)
+      .sort(
+        (a, b) =>
+          cafeDaySeconds(checkInByUser.get(a) ?? '23:59') -
+          cafeDaySeconds(checkInByUser.get(b) ?? '23:59'),
+      )[0];
+    if (fixed) {
+      if (duty && String(duty.user) === fixed) return;
+      if (duty) {
+        const ended = await this.upstairsDutyModel.updateOne(
+          { _id: duty._id, finishHour: { $exists: false } },
+          { $set: { finishHour: cafeHour(false) } },
+        );
+        if (ended.modifiedCount === 0) return;
+      }
+      await this.upstairsDutyModel.create({
+        user: fixed,
+        location,
+        date,
+        startHour: cafeHour(false),
+      });
+      this.websocketGateway.emitUpstairsDutyChanged();
+      this.handleStaffAvailabilityChanged();
+      return;
+    }
+
     const dutyGone = !!duty && !gameMasterIds.includes(String(duty.user));
     const change = upstairsDutyChange({
       upstairsTables,

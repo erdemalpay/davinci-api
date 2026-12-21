@@ -5,6 +5,7 @@ import {
   findScheduledStaff,
   findServiceStaff,
   hourToSeconds,
+  isFixedUpstairsDutyDay,
   pickAssignee,
   pickAssigneeByTier,
   toAssignmentEvents,
@@ -442,5 +443,15 @@ describe('pickAssignee with a game specialist', () => {
     expect(
       pickAssignee([specialist], { reason: GmCallReasonEnum.RECOMMENDATION }),
     ).toBe('kagan');
+  });
+});
+
+describe('isFixedUpstairsDutyDay', () => {
+  it('matches the weekday of the cafe day', () => {
+    // 2026-12-21 is a Monday.
+    expect(isFixedUpstairsDutyDay([1], '2026-12-21')).toBe(true);
+    expect(isFixedUpstairsDutyDay([0, 2], '2026-12-21')).toBe(false);
+    expect(isFixedUpstairsDutyDay(undefined, '2026-12-21')).toBe(false);
+    expect(isFixedUpstairsDutyDay([], '2026-12-21')).toBe(false);
   });
 });
