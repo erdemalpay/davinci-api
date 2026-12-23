@@ -197,6 +197,10 @@ const UPSTAIRS_DUTY_TIER = -1;
 // explaining a game; the delay leaves time for the explanation to start.
 const HAND_BACK_AFTER_SECONDS = 60;
 
+// A table's call to order moves to the game master assigned to the same
+// table only if it went to someone else less than this long ago.
+const SAME_TABLE_MOVE_WITHIN_SECONDS = 60;
+
 function gmCallTier(role: number, isLastResort: boolean) {
   if (OPT_IN_GAME_CALL_ROLES.includes(role) || isLastResort) return 2;
   if (role === RoleEnum.GAMEMANAGER) return 1;
@@ -326,6 +330,13 @@ export class ButtonCallAssignmentService {
     }
 
     const hour = nowHour();
+    // A table calling to order while a game master is on their way to it
+    // (or explaining there) gets that same game master: one person per
+    // table, and a game master can take the order too.
+    const sameTableGameMaster = await this.findSameTableGameMaster(call);
+    if (sameTableGameMaster) {
+      return this.assignTo(call._id, sameTableGameMaster, hour);
+    }
     const candidates = await this.findCandidates(
       call.location,
       call.date,
@@ -390,8 +401,129 @@ export class ButtonCallAssignmentService {
         assigned,
         ButtonCallActionEnum.ASSIGN,
       );
+      await this.moveSameTableOrderCalls(assigned);
     }
     return assigned;
+  }
+
+  // The game master with the table's open game master call, unless they
+  // declined this call. Only for a table's own call to order.
+  private async findSameTableGameMaster(
+    call: Pick<
+      ButtonCall,
+      'type' | 'tableName' | 'location' | 'date' | 'declinedBy'
+    >,
+  ): Promise<string | undefined> {
+    if (call.type !== ButtonCallTypeEnum.ORDERCALL || !call.tableName) {
+      return undefined;
+    }
+    const gmCall = await this.buttonCallModel
+      .findOne({
+        location: call.location,
+        date: call.date,
+        tableName: call.tableName,
+        type: ButtonCallTypeEnum.GAMEMASTERCALL,
+        assignedTo: { $exists: true, $nin: call.declinedBy ?? [] },
+        finishHour: { $exists: false },
+      })
+      .sort({ _id: -1 })
+      .select('assignedTo')
+      .lean();
+    return gmCall ? String(gmCall.assignedTo) : undefined;
+  }
+
+  private async assignTo(callId: number, userId: string, hour: string) {
+    const assigned = await this.buttonCallModel.findOneAndUpdate(
+      {
+        _id: callId,
+        finishHour: { $exists: false },
+        assignedTo: { $exists: false },
+      },
+      {
+        $set: { assignedTo: userId, assignedHour: hour },
+        $unset: { explainerUnavailable: '' },
+        $push: {
+          assignmentHistory: {
+            user: userId,
+            action: AssignmentActionEnum.ASSIGNED,
+            hour,
+          },
+        },
+      },
+      { new: true },
+    );
+    if (assigned) {
+      this.websocketGateway.emitButtonCallChanged(
+        assigned,
+        ButtonCallActionEnum.ASSIGN,
+      );
+    }
+    return assigned;
+  }
+
+  // A game master call got its game master: the same table's call to
+  // order, given to someone else less than a minute ago (they are likely
+  // not there yet), moves to the game master too.
+  private async moveSameTableOrderCalls(
+    gmCall: Pick<
+      ButtonCall,
+      'type' | 'tableName' | 'location' | 'date' | 'assignedTo'
+    >,
+  ) {
+    if (
+      gmCall.type !== ButtonCallTypeEnum.GAMEMASTERCALL ||
+      !gmCall.tableName ||
+      !gmCall.assignedTo
+    ) {
+      return;
+    }
+    const gameMaster = String(gmCall.assignedTo);
+    const orderCalls = await this.buttonCallModel
+      .find({
+        location: gmCall.location,
+        date: gmCall.date,
+        tableName: gmCall.tableName,
+        type: ButtonCallTypeEnum.ORDERCALL,
+        assignedTo: { $exists: true, $ne: gameMaster },
+        declinedBy: { $ne: gameMaster },
+        finishHour: { $exists: false },
+      })
+      .select('assignedTo assignedHour')
+      .lean();
+    const hour = nowHour();
+    for (const orderCall of orderCalls) {
+      const assignedFor =
+        hourToSeconds(hour) - hourToSeconds(orderCall.assignedHour ?? hour);
+      if (assignedFor < 0 || assignedFor >= SAME_TABLE_MOVE_WITHIN_SECONDS) {
+        continue;
+      }
+      const moved = await this.buttonCallModel.findOneAndUpdate(
+        {
+          _id: orderCall._id,
+          assignedTo: orderCall.assignedTo,
+          finishHour: { $exists: false },
+        },
+        {
+          $set: { assignedTo: gameMaster, assignedHour: hour },
+          $push: {
+            assignmentHistory: {
+              user: gameMaster,
+              action: AssignmentActionEnum.ASSIGNED,
+              hour,
+            },
+          },
+        },
+        { new: true },
+      );
+      if (moved) {
+        this.websocketGateway.emitButtonCallChanged(
+          moved,
+          ButtonCallActionEnum.ASSIGN,
+        );
+        // Whoever had it is free again for waiting calls.
+        this.eventEmitter.emit(STAFF_AVAILABILITY_CHANGED);
+      }
+    }
   }
 
   // Nobody else could take the call. A downstairs call goes to the upstairs
@@ -1759,6 +1891,7 @@ export class ButtonCallAssignmentService {
       claimed,
       ButtonCallActionEnum.ASSIGN,
     );
+    await this.moveSameTableOrderCalls(claimed);
     return claimed;
   }
 
