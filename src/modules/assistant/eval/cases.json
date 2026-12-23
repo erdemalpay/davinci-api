@@ -256,5 +256,27 @@
       "mentions": ["5", "7"],
       "notMentions": ["oyun sonunda", "emperor"]
     }
+  },
+  {
+    "id": "kural-11",
+    "group": "rules",
+    "location": 2,
+    "turns": ["grand austria hotelde kurye personeli ne işe yarıyor"],
+    "expect": {
+      "showsGames": false,
+      "mentions": ["ücretsiz"]
+    }
+  },
+  {
+    "id": "kural-12",
+    "group": "rules",
+    "location": 2,
+    "turns": [
+      "lords of waterdeep oynuyoruz, zoaryıldızına ajan koyunca ne oluyor"
+    ],
+    "expect": {
+      "showsGames": false,
+      "mentions": ["rakip"]
+    }
   }
 ]

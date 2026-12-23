@@ -147,7 +147,7 @@ export const MENU_TOOL: Anthropic.Tool = {
 export const RULES_TOOL: Anthropic.Tool = {
   name: 'get_rules',
   description:
-    'The rules and FAQ of one game in this café (English), and whether it is a heavy game. Use for a rules question about a game or how to play it.',
+    'The rules and FAQ of one game in this café (Turkish or English), and whether it is a heavy game. Use for a rules question about a game or how to play it.',
   input_schema: {
     type: 'object',
     properties: { gameId: { type: 'integer' } },
