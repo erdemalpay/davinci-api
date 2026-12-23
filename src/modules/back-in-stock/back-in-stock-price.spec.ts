@@ -1,4 +1,5 @@
 import {
+  backInStockLowStock,
   backInStockPrices,
   formatBackInStockPrice,
 } from './back-in-stock-price';
@@ -33,5 +34,17 @@ describe('backInStockPrices', () => {
       price: undefined,
       compareAtPrice: undefined,
     });
+  });
+});
+
+describe('backInStockLowStock', () => {
+  it('flags only stock between 1 and 49', () => {
+    expect(backInStockLowStock(3)).toBe('true');
+    expect(backInStockLowStock(49)).toBe('true');
+    expect(backInStockLowStock(50)).toBeUndefined();
+    expect(backInStockLowStock(235)).toBeUndefined();
+    expect(backInStockLowStock(0)).toBeUndefined();
+    expect(backInStockLowStock(null)).toBeUndefined();
+    expect(backInStockLowStock(undefined)).toBeUndefined();
   });
 });
