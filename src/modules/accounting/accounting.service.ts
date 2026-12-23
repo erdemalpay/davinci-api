@@ -39,7 +39,10 @@ import { AppWebSocketGateway } from '../websocket/websocket.gateway';
 import { dateRanges } from './../../utils/dateRanges';
 import { ActivityService } from './../activity/activity.service';
 import { AssetService } from './../asset/asset.service';
-import { backInStockPrices } from './../back-in-stock/back-in-stock-price';
+import {
+  backInStockLowStock,
+  backInStockPrices,
+} from './../back-in-stock/back-in-stock-price';
 import { backInStockProductUrl } from './../back-in-stock/back-in-stock-url';
 import { BackInStockService } from './../back-in-stock/back-in-stock.service';
 import { MailType } from './../mail/mail.schema';
@@ -2547,6 +2550,9 @@ export class AccountingService {
               variantTitle: subscription.variantTitle,
               price: currentPrice,
               compareAtPrice,
+              lowStock: backInStockLowStock(
+                shopifyProduct?.variants?.edges?.[0]?.node?.inventoryQuantity,
+              ),
               productImage:
                 shopifyProduct?.featuredImage?.url || menuItem?.imageUrl,
             },
@@ -2601,6 +2607,7 @@ export class AccountingService {
           process.env.DEFAULT_FROM_EMAIL || 'info@davinciboardgame.com',
         variantTitle,
         ...backInStockPrices(variant),
+        lowStock: backInStockLowStock(variant?.inventoryQuantity),
         productImage: shopifyProduct?.featuredImage?.url || menuItem.imageUrl,
       },
       locale: 'tr',

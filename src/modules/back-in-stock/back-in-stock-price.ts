@@ -44,3 +44,24 @@ export function backInStockPrices(
       : undefined,
   };
 }
+
+/** Below this many in stock the mail shows the "Hızlı Davranın" note. */
+export const BACK_IN_STOCK_LOW_STOCK_LIMIT = 50;
+
+/**
+ * 'true' when the variant has stock but fewer than the limit, so the
+ * template's urgency note only appears when stock really is limited.
+ */
+export function backInStockLowStock(
+  inventoryQuantity: number | string | null | undefined,
+): string | undefined {
+  if (inventoryQuantity === null || inventoryQuantity === undefined) {
+    return undefined;
+  }
+  const quantity = Number(inventoryQuantity);
+  return Number.isFinite(quantity) &&
+    quantity > 0 &&
+    quantity < BACK_IN_STOCK_LOW_STOCK_LIMIT
+    ? 'true'
+    : undefined;
+}
