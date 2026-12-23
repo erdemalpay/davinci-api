@@ -606,6 +606,16 @@ export class AccountingController {
     );
   }
 
+  @Post('/stocks/notify-back-in-stock/test')
+  sendBackInStockTestMail(
+    @Body() payload: { menuItemId: number; email: string },
+  ) {
+    return this.accountingService.sendBackInStockTestMail(
+      payload.menuItemId,
+      payload.email,
+    );
+  }
+
   @Post('/stocks/notify-back-in-stock-bulk')
   notifyBackInStockSubscribersBulk(@Body() payload: { menuItemIds: number[] }) {
     return this.accountingService.notifyBackInStockSubscribersBulk(
