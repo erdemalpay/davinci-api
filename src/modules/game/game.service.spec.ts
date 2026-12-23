@@ -77,6 +77,9 @@ describe('GameService.addManualGame', () => {
       websocketGateway as never,
       {} as never,
       {} as never,
+      {} as never,
+      {} as never,
+      {} as never,
     );
     return { service, gameModel, findOneChain, websocketGateway };
   };
@@ -202,6 +205,9 @@ describe('GameService.remove', () => {
       {} as never,
       userModel as never,
       websocketGateway as never,
+      {} as never,
+      {} as never,
+      {} as never,
       {} as never,
       {} as never,
     );
