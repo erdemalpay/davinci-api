@@ -21,6 +21,16 @@ import { RequestedGame } from './requested-game.schema';
 export class GameController {
   constructor(private readonly gameService: GameService) {}
 
+  // How many copies of the game the cafe has, which tables play them now
+  // and how many are free.
+  @Get('/:id/whereabouts')
+  async getWhereabouts(
+    @Param('id') id: number,
+    @Query('location') location: number,
+  ) {
+    return this.gameService.getWhereabouts(Number(id), Number(location));
+  }
+
   @Get('/details/:id')
   async getDetails(@Param('id') id: number) {
     return this.gameService.getGameDetails(id);
