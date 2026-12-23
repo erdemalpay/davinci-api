@@ -77,6 +77,9 @@ describe('GameService.addManualGame', () => {
       websocketGateway as never,
       {} as never,
       {} as never,
+      {} as never,
+      {} as never,
+      {} as never,
     );
     return { service, gameModel, findOneChain, websocketGateway };
   };
@@ -204,6 +207,9 @@ describe('GameService.remove', () => {
       websocketGateway as never,
       {} as never,
       {} as never,
+      {} as never,
+      {} as never,
+      {} as never,
     );
     return { service, gameModel, userModel, websocketGateway };
   };
@@ -253,6 +259,9 @@ describe('GameService.addGameByDetails', () => {
       websocketGateway as never,
       {} as never,
       {} as never,
+      {} as never,
+      {} as never,
+      {} as never,
     );
 
     await service.addGameByDetails({
@@ -267,5 +276,100 @@ describe('GameService.addGameByDetails', () => {
       expect.objectContaining({ _id: 454103, bggId: 454103 }),
     );
     expect(websocketGateway.emitGameChanged).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('GameService.getWhereabouts', () => {
+  const chain = (rows: unknown) => {
+    const q: Record<string, unknown> = {};
+    for (const method of ['select', 'sort']) q[method] = () => q;
+    q.lean = async () => rows;
+    return q;
+  };
+
+  function build({
+    game = { _id: 178900, name: 'Codenames', locations: [2] } as unknown,
+    boxes = [] as unknown[],
+    tables = [] as unknown[],
+    gameplays = [] as unknown[],
+    inventoryLocations = [] as unknown[],
+  }) {
+    const gameplayModel = { find: jest.fn(() => chain(gameplays)) };
+    const service = new GameService(
+      { findById: jest.fn(() => chain(game)) } as never,
+      gameplayModel as never,
+      {} as never,
+      {} as never,
+      {} as never,
+      {} as never,
+      {} as never,
+      {} as never,
+      { find: jest.fn(() => chain(tables)) } as never,
+      { find: jest.fn(() => chain(boxes)) } as never,
+      { find: jest.fn(() => chain(inventoryLocations)) } as never,
+    );
+    return { service, gameplayModel };
+  }
+
+  it('counts inventory boxes as copies and lists the tables playing them', async () => {
+    const { service, gameplayModel } = build({
+      boxes: [{ location: 1 }, { location: 1 }, { location: 1 }],
+      inventoryLocations: [{ _id: 1, name: 'Neorama' }],
+      tables: [
+        { name: 'A.B.', gameplays: [10, 11] },
+        { name: '5', gameplays: [12] },
+      ],
+      gameplays: [
+        { _id: 10, startHour: '17:58', mentor: 'dv', activityTableName: '34' },
+        {
+          _id: 11,
+          startHour: '18:20',
+          mentor: 'kadir',
+          activityTableName: '21',
+        },
+      ],
+    });
+
+    const result = await service.getWhereabouts(178900, 2);
+
+    expect(gameplayModel.find).toHaveBeenCalledWith({
+      _id: { $in: [10, 11, 12] },
+      game: 178900,
+      finishHour: { $exists: false },
+    });
+    expect(result).toMatchObject({
+      copies: 3,
+      fromInventory: true,
+      boxesByLocation: [{ name: 'Neorama', count: 3 }],
+      free: 1,
+    });
+    expect(result.playing.map((p) => p.activityTableName)).toEqual([
+      '34',
+      '21',
+    ]);
+    expect(result.playing[0].tableName).toBe('A.B.');
+  });
+
+  it('counts a library game without inventory boxes as one copy', async () => {
+    const { service } = build({
+      tables: [{ name: '9', gameplays: [20] }],
+      gameplays: [{ _id: 20, startHour: '20:01', mentor: 'sarp' }],
+    });
+
+    const result = await service.getWhereabouts(178900, 2);
+
+    expect(result).toMatchObject({ copies: 1, fromInventory: false, free: 0 });
+  });
+
+  it('never shows fewer than zero free copies', async () => {
+    const { service } = build({
+      game: { _id: 1, name: 'X', locations: [] },
+      tables: [{ name: '9', gameplays: [20] }],
+      gameplays: [{ _id: 20, startHour: '20:01' }],
+    });
+
+    const result = await service.getWhereabouts(1, 2);
+
+    expect(result).toMatchObject({ copies: 0, free: 0 });
   });
 });

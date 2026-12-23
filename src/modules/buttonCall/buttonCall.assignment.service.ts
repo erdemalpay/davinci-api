@@ -57,6 +57,7 @@ import {
   hourToSeconds,
   isMiddlemanHours,
   isRestingAfterMiddleman,
+  isFixedUpstairsDutyDay,
   isUpstairsTableName,
   leavingTooSoonFor,
   LAST_RESORT_AFTER_WAITING_SECONDS,
@@ -196,6 +197,10 @@ const UPSTAIRS_DUTY_TIER = -1;
 // explaining a game; the delay leaves time for the explanation to start.
 const HAND_BACK_AFTER_SECONDS = 60;
 
+// A table's call to order moves to the game master assigned to the same
+// table only if it went to someone else less than this long ago.
+const SAME_TABLE_MOVE_WITHIN_SECONDS = 60;
+
 function gmCallTier(role: number, isLastResort: boolean) {
   if (OPT_IN_GAME_CALL_ROLES.includes(role) || isLastResort) return 2;
   if (role === RoleEnum.GAMEMANAGER) return 1;
@@ -325,6 +330,13 @@ export class ButtonCallAssignmentService {
     }
 
     const hour = nowHour();
+    // A table calling to order while a game master is on their way to it
+    // (or explaining there) gets that same game master: one person per
+    // table, and a game master can take the order too.
+    const sameTableGameMaster = await this.findSameTableGameMaster(call);
+    if (sameTableGameMaster) {
+      return this.assignTo(call._id, sameTableGameMaster, hour);
+    }
     const candidates = await this.findCandidates(
       call.location,
       call.date,
@@ -389,8 +401,129 @@ export class ButtonCallAssignmentService {
         assigned,
         ButtonCallActionEnum.ASSIGN,
       );
+      await this.moveSameTableOrderCalls(assigned);
     }
     return assigned;
+  }
+
+  // The game master with the table's open game master call, unless they
+  // declined this call. Only for a table's own call to order.
+  private async findSameTableGameMaster(
+    call: Pick<
+      ButtonCall,
+      'type' | 'tableName' | 'location' | 'date' | 'declinedBy'
+    >,
+  ): Promise<string | undefined> {
+    if (call.type !== ButtonCallTypeEnum.ORDERCALL || !call.tableName) {
+      return undefined;
+    }
+    const gmCall = await this.buttonCallModel
+      .findOne({
+        location: call.location,
+        date: call.date,
+        tableName: call.tableName,
+        type: ButtonCallTypeEnum.GAMEMASTERCALL,
+        assignedTo: { $exists: true, $nin: call.declinedBy ?? [] },
+        finishHour: { $exists: false },
+      })
+      .sort({ _id: -1 })
+      .select('assignedTo')
+      .lean();
+    return gmCall ? String(gmCall.assignedTo) : undefined;
+  }
+
+  private async assignTo(callId: number, userId: string, hour: string) {
+    const assigned = await this.buttonCallModel.findOneAndUpdate(
+      {
+        _id: callId,
+        finishHour: { $exists: false },
+        assignedTo: { $exists: false },
+      },
+      {
+        $set: { assignedTo: userId, assignedHour: hour },
+        $unset: { explainerUnavailable: '' },
+        $push: {
+          assignmentHistory: {
+            user: userId,
+            action: AssignmentActionEnum.ASSIGNED,
+            hour,
+          },
+        },
+      },
+      { new: true },
+    );
+    if (assigned) {
+      this.websocketGateway.emitButtonCallChanged(
+        assigned,
+        ButtonCallActionEnum.ASSIGN,
+      );
+    }
+    return assigned;
+  }
+
+  // A game master call got its game master: the same table's call to
+  // order, given to someone else less than a minute ago (they are likely
+  // not there yet), moves to the game master too.
+  private async moveSameTableOrderCalls(
+    gmCall: Pick<
+      ButtonCall,
+      'type' | 'tableName' | 'location' | 'date' | 'assignedTo'
+    >,
+  ) {
+    if (
+      gmCall.type !== ButtonCallTypeEnum.GAMEMASTERCALL ||
+      !gmCall.tableName ||
+      !gmCall.assignedTo
+    ) {
+      return;
+    }
+    const gameMaster = String(gmCall.assignedTo);
+    const orderCalls = await this.buttonCallModel
+      .find({
+        location: gmCall.location,
+        date: gmCall.date,
+        tableName: gmCall.tableName,
+        type: ButtonCallTypeEnum.ORDERCALL,
+        assignedTo: { $exists: true, $ne: gameMaster },
+        declinedBy: { $ne: gameMaster },
+        finishHour: { $exists: false },
+      })
+      .select('assignedTo assignedHour')
+      .lean();
+    const hour = nowHour();
+    for (const orderCall of orderCalls) {
+      const assignedFor =
+        hourToSeconds(hour) - hourToSeconds(orderCall.assignedHour ?? hour);
+      if (assignedFor < 0 || assignedFor >= SAME_TABLE_MOVE_WITHIN_SECONDS) {
+        continue;
+      }
+      const moved = await this.buttonCallModel.findOneAndUpdate(
+        {
+          _id: orderCall._id,
+          assignedTo: orderCall.assignedTo,
+          finishHour: { $exists: false },
+        },
+        {
+          $set: { assignedTo: gameMaster, assignedHour: hour },
+          $push: {
+            assignmentHistory: {
+              user: gameMaster,
+              action: AssignmentActionEnum.ASSIGNED,
+              hour,
+            },
+          },
+        },
+        { new: true },
+      );
+      if (moved) {
+        this.websocketGateway.emitButtonCallChanged(
+          moved,
+          ButtonCallActionEnum.ASSIGN,
+        );
+        // Whoever had it is free again for waiting calls.
+        this.eventEmitter.emit(STAFF_AVAILABILITY_CHANGED);
+      }
+    }
   }
 
   // Nobody else could take the call. A downstairs call goes to the upstairs
@@ -467,13 +600,31 @@ export class ButtonCallAssignmentService {
 
   // Whoever is on the upstairs duty now. The middleman never gets the duty;
   // the duty takes the middleman role only when nobody else is free (see
-  // dutyStandIn).
+  // dutyStandIn), and never on their fixed duty day (see findFixedDutyIds).
   private async findUpstairsDutyUserId(location: number, date: string) {
     const duty = await this.upstairsDutyModel
       .findOne({ location, date, finishHour: { $exists: false } })
       .select('user')
       .lean();
     return duty ? String(duty.user) : undefined;
+  }
+
+  // Those of the given users whose fixed upstairs duty day it is. The system
+  // never makes them the middleman that day, not even as a stand-in when
+  // nobody else is free: the middle may stay empty for a while.
+  private async findFixedDutyIds(userIds: string[], date: string) {
+    const users = await this.userModel
+      .find({
+        _id: { $in: [...new Set(userIds)] },
+        'upstairsDutyWeekdays.0': { $exists: true },
+      })
+      .select('_id upstairsDutyWeekdays')
+      .lean();
+    return new Set(
+      users
+        .filter((u) => isFixedUpstairsDutyDay(u.upstairsDutyWeekdays, date))
+        .map((u) => u._id as string),
+    );
   }
 
   // Upstairs tables open now, an event table counting its tables.
@@ -521,11 +672,18 @@ export class ButtonCallAssignmentService {
     if (!middleman || (call.declinedBy ?? []).includes(middlemanId)) {
       return undefined;
     }
-    const dutyId = await this.findUpstairsDutyUserId(call.location, call.date);
+    const [dutyId, fixedDuty] = await Promise.all([
+      this.findUpstairsDutyUserId(call.location, call.date),
+      this.findFixedDutyIds(
+        candidates.map((c) => c.userId),
+        call.date,
+      ),
+    ]);
     const standIns = candidates.filter(
       (c) =>
         (c.role === RoleEnum.GAMEMASTER || c.role === RoleEnum.GAMEMANAGER) &&
-        c.userId !== dutyId,
+        c.userId !== dutyId &&
+        !fixedDuty.has(c.userId),
     );
     if (standIns.length === 0) {
       return undefined;
@@ -690,13 +848,17 @@ export class ButtonCallAssignmentService {
         .findOne({ location, date, finishHour: { $exists: false } })
         .select('user')
         .lean();
-      const candidates = (
-        await this.findCandidates(location, date, nowHour(), [])
-      ).filter(
+      const found = await this.findCandidates(location, date, nowHour(), []);
+      const fixedDuty = await this.findFixedDutyIds(
+        found.map((c) => c.userId),
+        date,
+      );
+      const candidates = found.filter(
         (c) =>
           (c.role === RoleEnum.GAMEMASTER || c.role === RoleEnum.GAMEMANAGER) &&
           c.userId !== middlemanId &&
-          c.userId !== String(record.user),
+          c.userId !== String(record.user) &&
+          !fixedDuty.has(c.userId),
       );
       const free = candidates.filter(
         (c) => !duty || c.userId !== String(duty.user),
@@ -940,10 +1102,22 @@ export class ButtonCallAssignmentService {
       this.findLeftUserIds(location, date),
     ]);
     const scheduled = findMiddlemanHoursStaff(slots, locationShifts);
+    // Not someone on their fixed upstairs duty day: they never take the
+    // middleman role that day (a plan set by hand stays).
+    const fixedDuty = await this.findFixedDutyIds(
+      [...gameMastersInCafe, ...scheduled],
+      date,
+    );
     const working = (id: string) =>
       !leftIds.has(id) &&
       (gameMastersInCafe.includes(id) || scheduled.includes(id));
-    if (plan && working(String(plan.user))) return String(plan.user);
+    if (
+      plan &&
+      working(String(plan.user)) &&
+      (plan.source !== MiddlemanPlanSource.AUTO ||
+        !fixedDuty.has(String(plan.user)))
+    )
+      return String(plan.user);
 
     const pool = await this.userModel
       .find({
@@ -955,7 +1129,7 @@ export class ButtonCallAssignmentService {
       .lean();
     const candidates = pool
       .map((u) => u._id as string)
-      .filter((id) => working(id));
+      .filter((id) => working(id) && !fixedDuty.has(id));
     const knownGames = new Map(
       pool.map((u) => [u._id as string, u.userGames?.length ?? 0]),
     );
@@ -1055,7 +1229,16 @@ export class ButtonCallAssignmentService {
         .lean(),
       this.findRestingMiddlemen(location, date),
     ]);
-    const free = candidates.filter((c) => !resting.has(c.userId));
+    const fixedDuty = await this.findFixedDutyIds(
+      candidates.map((c) => c.userId),
+      date,
+    );
+    // Someone on their fixed upstairs duty day only when planned by hand.
+    const free = candidates.filter(
+      (c) =>
+        !resting.has(c.userId) &&
+        (c.userId === planned || !fixedDuty.has(c.userId)),
+    );
     const hour = cafeHour(false);
     const plannedIsFree =
       free.some((c) => c.userId === planned) &&
@@ -1166,9 +1349,41 @@ export class ButtonCallAssignmentService {
         active: true,
         role: { $in: [RoleEnum.GAMEMASTER, RoleEnum.GAMEMANAGER] },
       })
-      .select('_id')
+      .select('_id upstairsDutyWeekdays')
       .lean();
     const gameMasterIds = gameMasters.map((u) => u._id as string);
+
+    // Someone whose fixed upstairs duty day it is takes the duty as soon as
+    // they're in the cafe and keeps it while they're there (the first to
+    // check in if there are several).
+    const fixed = gameMasters
+      .filter((u) => isFixedUpstairsDutyDay(u.upstairsDutyWeekdays, date))
+      .map((u) => u._id as string)
+      .sort(
+        (a, b) =>
+          cafeDaySeconds(checkInByUser.get(a) ?? '23:59') -
+          cafeDaySeconds(checkInByUser.get(b) ?? '23:59'),
+      )[0];
+    if (fixed) {
+      if (duty && String(duty.user) === fixed) return;
+      if (duty) {
+        const ended = await this.upstairsDutyModel.updateOne(
+          { _id: duty._id, finishHour: { $exists: false } },
+          { $set: { finishHour: cafeHour(false) } },
+        );
+        if (ended.modifiedCount === 0) return;
+      }
+      await this.upstairsDutyModel.create({
+        user: fixed,
+        location,
+        date,
+        startHour: cafeHour(false),
+      });
+      this.websocketGateway.emitUpstairsDutyChanged();
+      this.handleStaffAvailabilityChanged();
+      return;
+    }
+
     const dutyGone = !!duty && !gameMasterIds.includes(String(duty.user));
     const change = upstairsDutyChange({
       upstairsTables,
@@ -1676,6 +1891,7 @@ export class ButtonCallAssignmentService {
       claimed,
       ButtonCallActionEnum.ASSIGN,
     );
+    await this.moveSameTableOrderCalls(claimed);
     return claimed;
   }
 

@@ -12,9 +12,12 @@ import { mapGames } from 'src/lib/mappers';
 import { getItems } from 'src/lib/mongo';
 import { getGameDetails } from '../../lib/bgg';
 import { BackInStockService } from '../back-in-stock/back-in-stock.service';
+import { cafeToday } from 'src/utils/cafeTime';
 import { Gameplay } from '../gameplay/gameplay.schema';
+import { InventoryBox, InventoryLocation } from '../inventory/inventory.schema';
 import { RedisKeys } from '../redis/redis.dto';
 import { RedisService } from '../redis/redis.service';
+import { Table } from '../table/table.schema';
 import { User } from '../user/user.schema';
 import { AppWebSocketGateway } from '../websocket/websocket.gateway';
 import { BggGame } from './bgg-game.schema';
@@ -44,7 +47,84 @@ export class GameService {
     private readonly redisService: RedisService,
     @Inject(forwardRef(() => BackInStockService))
     private readonly backInStockService: BackInStockService,
+    @InjectModel(Table.name)
+    private tableModel: Model<Table>,
+    @InjectModel(InventoryBox.name)
+    private inventoryBoxModel: Model<InventoryBox>,
+    @InjectModel(InventoryLocation.name)
+    private inventoryLocationModel: Model<InventoryLocation>,
   ) {}
+
+  // Copies come from the inventory (active boxes) when the game has any
+  // there; otherwise a game in the cafe's library counts as one copy.
+  // A copy is in play while a gameplay of it on an open table today has
+  // not finished.
+  async getWhereabouts(gameId: number, location: number) {
+    const date = cafeToday();
+    const [game, boxes, openTables] = await Promise.all([
+      this.gameModel.findById(gameId).select('name thumbnail locations').lean(),
+      this.inventoryBoxModel
+        .find({ game: gameId, active: true })
+        .select('location')
+        .lean(),
+      this.tableModel
+        .find({ date, location, finishHour: { $exists: false } })
+        .select('name gameplays')
+        .lean(),
+    ]);
+    if (!game) {
+      throw new HttpException('Game not found', HttpStatus.NOT_FOUND);
+    }
+    const tableByGameplay = new Map<number, string>();
+    for (const table of openTables) {
+      for (const gameplay of (table.gameplays ?? []) as unknown as number[]) {
+        tableByGameplay.set(Number(gameplay), table.name);
+      }
+    }
+    const gameplays = await this.gameplayModel
+      .find({
+        _id: { $in: [...tableByGameplay.keys()] },
+        game: gameId,
+        finishHour: { $exists: false },
+      })
+      .select('startHour mentor playerCount activityTableName')
+      .sort({ startHour: 1 })
+      .lean();
+    const playing = gameplays.map((gameplay) => ({
+      tableName: tableByGameplay.get(Number(gameplay._id)),
+      activityTableName: gameplay.activityTableName,
+      startHour: gameplay.startHour,
+      mentor: gameplay.mentor as unknown as string,
+      playerCount: gameplay.playerCount,
+    }));
+
+    const inLibrary = (game.locations ?? []).includes(location);
+    let boxesByLocation: { name: string; count: number }[] = [];
+    if (boxes.length > 0) {
+      const counts = new Map<number, number>();
+      for (const box of boxes) {
+        counts.set(box.location, (counts.get(box.location) ?? 0) + 1);
+      }
+      const locations = await this.inventoryLocationModel
+        .find({ _id: { $in: [...counts.keys()] } })
+        .select('name')
+        .lean();
+      const nameById = new Map(locations.map((l) => [Number(l._id), l.name]));
+      boxesByLocation = [...counts.entries()].map(([id, count]) => ({
+        name: nameById.get(id) ?? String(id),
+        count,
+      }));
+    }
+    const copies = boxes.length > 0 ? boxes.length : inLibrary ? 1 : 0;
+    return {
+      game: { _id: game._id, name: game.name, thumbnail: game.thumbnail },
+      copies,
+      fromInventory: boxes.length > 0,
+      boxesByLocation,
+      playing,
+      free: Math.max(copies - playing.length, 0),
+    };
+  }
 
   private normalizeGameName(name: string) {
     return name.toLocaleLowerCase('tr-TR').replace(/\s+/g, ' ').trim();
@@ -62,7 +142,10 @@ export class GameService {
     return this.gameModel.find().populate('bggId');
   }
 
-  async findAllGamesSortedByGameplayCount(startDate?: string, endDate?: string) {
+  async findAllGamesSortedByGameplayCount(
+    startDate?: string,
+    endDate?: string,
+  ) {
     const gameplayMatch: Record<string, unknown> = {
       $expr: {
         $eq: ['$game', '$$gameId'],

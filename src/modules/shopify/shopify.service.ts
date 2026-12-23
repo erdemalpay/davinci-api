@@ -727,6 +727,7 @@ export class ShopifyService {
         product(id: $id) {
           id
           title
+          onlineStoreUrl
           featuredImage {
             url(transform: { maxWidth: 800 })
           }
@@ -734,7 +735,10 @@ export class ShopifyService {
             edges {
               node {
                 id
+                title
                 price
+                compareAtPrice
+                inventoryQuantity
               }
             }
           }

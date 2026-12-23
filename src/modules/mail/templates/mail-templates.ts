@@ -105,6 +105,24 @@ export const mailTemplateParameterDefinitions: Record<
       description: 'Optional product price shown in the email.',
       example: '2.499 TL',
     },
+    {
+      key: 'compareAtPrice',
+      label: 'Compare-at price',
+      type: 'currency',
+      required: false,
+      description:
+        'Regular price before a discount; shown struck through before the price.',
+      example: '2.999 TL',
+    },
+    {
+      key: 'lowStock',
+      label: 'Low stock',
+      type: 'string',
+      required: false,
+      description:
+        'Set when fewer than 50 are in stock; shows the "Hızlı Davranın" note.',
+      example: 'true',
+    },
   ],
   [MailType.CUSTOMER_MESSAGE]: [
     {
@@ -582,17 +600,19 @@ export const backInStockTemplate = `
                                 <h2 style="margin: 0 0 15px; color: #2c3e50; font-size: 20px; font-weight: 600;">{{productName}}</h2>
                                 {{#if price}}
                                 <p style="margin: 0; color: #27ae60; font-size: 24px; font-weight: 700;">
-                                    {{price}}
+                                    {{#if compareAtPrice}}<span style="color: #999999; font-size: 18px; font-weight: 400; text-decoration: line-through; margin-right: 8px;">{{compareAtPrice}}</span>{{/if}}{{price}}
                                 </p>
                                 {{/if}}
                             </div>
                             
-                            <!-- Important Info -->
+                            <!-- Important Info: only when stock is low -->
+                            {{#if lowStock}}
                             <div style="background-color: #fff3cd; border-left: 4px solid #ffc107; padding: 15px; margin-bottom: 30px; border-radius: 4px;">
                                 <p style="margin: 0; color: #856404; font-size: 14px;">
                                     <strong>⚡ Hızlı Davranın!</strong> Ürün stokları sınırlıdır, tükenmeden sipariş verin.
                                 </p>
                             </div>
+                            {{/if}}
                             
                             <div style="text-align: center; margin: 30px 0;">
                                 <a href="{{productUrl}}" style="display: inline-block; padding: 18px 50px; background: linear-gradient(135deg, #27ae60 0%, #2ecc71 100%); color: #ffffff; text-decoration: none; border-radius: 50px; font-size: 18px; font-weight: 700; box-shadow: 0 4px 15px rgba(39, 174, 96, 0.3);">Şimdi Satın Al</a>
