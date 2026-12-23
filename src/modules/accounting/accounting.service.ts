@@ -1,4 +1,5 @@
 import {
+  BadRequestException,
   forwardRef,
   HttpException,
   HttpStatus,
@@ -2569,6 +2570,44 @@ export class AccountingService {
         error,
       );
     }
+  }
+
+  // Sends the back-in-stock mail for one product to a single address, without
+  // touching any subscription, so the mail can be checked before notifying.
+  async sendBackInStockTestMail(menuItemId: number, email: string) {
+    const to = String(email ?? '').trim();
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(to)) {
+      throw new BadRequestException('Geçerli bir e-posta adresi girin');
+    }
+    const menuItem = await this.menuService.findItemById(Number(menuItemId));
+    if (!menuItem?.shopifyId) {
+      throw new BadRequestException('Ürünün Shopify kaydı yok');
+    }
+    const shopifyProduct = await this.shopifyService.getProductById(
+      menuItem.shopifyId,
+    );
+    const variant = shopifyProduct?.variants?.edges?.[0]?.node;
+    const variantTitle =
+      variant?.title && variant.title !== 'Default Title' ? variant.title : '';
+    await this.mailService.sendMail({
+      to,
+      mailType: MailType.BACK_IN_STOCK,
+      variables: {
+        productName: shopifyProduct?.title || menuItem.name || 'Ürün',
+        email: to,
+        productUrl: shopifyProduct?.onlineStoreUrl || 'https://kutuoyunual.com',
+        supportEmail:
+          process.env.DEFAULT_FROM_EMAIL || 'info@davinciboardgame.com',
+        variantTitle,
+        price: formatBackInStockPrice(variant?.price),
+        productImage: shopifyProduct?.featuredImage?.url || menuItem.imageUrl,
+      },
+      locale: 'tr',
+    });
+    this.logger.log(
+      `Sent back-in-stock TEST mail to ${to} for product ${menuItem.name}`,
+    );
+    return { success: true };
   }
 
   async notifyBackInStockSubscribersBulk(menuItemIds: MenuItemIdInput[]) {
