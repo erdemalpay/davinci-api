@@ -18,3 +18,29 @@ export function formatBackInStockPrice(
     maximumFractionDigits: 2,
   })}TL`;
 }
+
+/**
+ * Price variables for the back-in-stock email. compareAtPrice is set only
+ * when the variant is on sale (compare-at above the price), so the template
+ * shows the regular price struck through before the discounted one.
+ */
+export function backInStockPrices(
+  variant:
+    | {
+        price?: string | number | null;
+        compareAtPrice?: string | number | null;
+      }
+    | null
+    | undefined,
+): { price?: string; compareAtPrice?: string } {
+  const price = formatBackInStockPrice(variant?.price);
+  const onSale =
+    price !== undefined &&
+    Number(variant?.compareAtPrice) > Number(variant?.price);
+  return {
+    price,
+    compareAtPrice: onSale
+      ? formatBackInStockPrice(variant?.compareAtPrice)
+      : undefined,
+  };
+}
