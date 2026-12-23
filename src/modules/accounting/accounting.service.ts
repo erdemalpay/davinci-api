@@ -39,7 +39,7 @@ import { AppWebSocketGateway } from '../websocket/websocket.gateway';
 import { dateRanges } from './../../utils/dateRanges';
 import { ActivityService } from './../activity/activity.service';
 import { AssetService } from './../asset/asset.service';
-import { formatBackInStockPrice } from './../back-in-stock/back-in-stock-price';
+import { backInStockPrices } from './../back-in-stock/back-in-stock-price';
 import { backInStockProductUrl } from './../back-in-stock/back-in-stock-url';
 import { BackInStockService } from './../back-in-stock/back-in-stock.service';
 import { MailType } from './../mail/mail.schema';
@@ -2516,8 +2516,8 @@ export class AccountingService {
       // The price stored on the subscription is the one the customer saw when
       // signing up and can be months old, so show the current Shopify price.
       // Without one the template leaves the price line out.
-      const currentPrice = formatBackInStockPrice(
-        shopifyProduct?.variants?.edges?.[0]?.node?.price,
+      const { price: currentPrice, compareAtPrice } = backInStockPrices(
+        shopifyProduct?.variants?.edges?.[0]?.node,
       );
 
       const subscriptions =
@@ -2546,6 +2546,7 @@ export class AccountingService {
                 process.env.DEFAULT_FROM_EMAIL || 'info@davinciboardgame.com',
               variantTitle: subscription.variantTitle,
               price: currentPrice,
+              compareAtPrice,
               productImage:
                 shopifyProduct?.featuredImage?.url || menuItem?.imageUrl,
             },
@@ -2599,7 +2600,7 @@ export class AccountingService {
         supportEmail:
           process.env.DEFAULT_FROM_EMAIL || 'info@davinciboardgame.com',
         variantTitle,
-        price: formatBackInStockPrice(variant?.price),
+        ...backInStockPrices(variant),
         productImage: shopifyProduct?.featuredImage?.url || menuItem.imageUrl,
       },
       locale: 'tr',

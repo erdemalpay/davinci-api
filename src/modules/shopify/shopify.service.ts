@@ -737,6 +737,7 @@ export class ShopifyService {
                 id
                 title
                 price
+                compareAtPrice
               }
             }
           }
