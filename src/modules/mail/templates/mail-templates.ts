@@ -105,6 +105,15 @@ export const mailTemplateParameterDefinitions: Record<
       description: 'Optional product price shown in the email.',
       example: '2.499 TL',
     },
+    {
+      key: 'compareAtPrice',
+      label: 'Compare-at price',
+      type: 'currency',
+      required: false,
+      description:
+        'Regular price before a discount; shown struck through before the price.',
+      example: '2.999 TL',
+    },
   ],
   [MailType.CUSTOMER_MESSAGE]: [
     {
@@ -582,7 +591,7 @@ export const backInStockTemplate = `
                                 <h2 style="margin: 0 0 15px; color: #2c3e50; font-size: 20px; font-weight: 600;">{{productName}}</h2>
                                 {{#if price}}
                                 <p style="margin: 0; color: #27ae60; font-size: 24px; font-weight: 700;">
-                                    {{price}}
+                                    {{#if compareAtPrice}}<span style="color: #999999; font-size: 18px; font-weight: 400; text-decoration: line-through; margin-right: 8px;">{{compareAtPrice}}</span>{{/if}}{{price}}
                                 </p>
                                 {{/if}}
                             </div>
