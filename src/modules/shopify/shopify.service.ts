@@ -738,6 +738,7 @@ export class ShopifyService {
                 title
                 price
                 compareAtPrice
+                inventoryQuantity
               }
             }
           }
