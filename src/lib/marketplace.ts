@@ -10,6 +10,10 @@ export function hasOnlinePrice(value: unknown): value is number {
   return typeof value === 'number' && value > 0;
 }
 
+// Online kanallara (Shopify, Trendyol, Hepsiburada, n11, idefix) bu depoların
+// toplamı gönderilir: Neorama Depo ve Prime Hub Depo. Satış Neorama Depo'dan düşer.
+export const ONLINE_STOCK_LOCATIONS = [6, 16];
+
 export function sumStockQuantity(stocks: Array<{ quantity?: number }>): number {
   return stocks.reduce((total, stock) => total + (stock.quantity || 0), 0);
 }

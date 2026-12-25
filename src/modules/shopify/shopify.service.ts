@@ -37,6 +37,7 @@ import { AppWebSocketGateway } from '../websocket/websocket.gateway';
 import { StockHistoryStatusEnum } from './../accounting/accounting.dto';
 import { AccountingService } from './../accounting/accounting.service';
 import { isOrderOnShelf, toReservedStockEntries } from 'src/lib/mappers';
+import { ONLINE_STOCK_LOCATIONS, sumStockQuantity } from 'src/lib/marketplace';
 import { ReservedStockEntry } from './../accounting/count.schema';
 import { GameService } from './../game/game.service';
 import { MenuService } from './../menu/menu.service';
@@ -1453,12 +1454,15 @@ export class ShopifyService {
           await this.enableInventoryTracking(variantGlobalId);
         }
 
-        const productStock = await this.accountingService.findProductStock(
+        const onlineStocks = await this.accountingService.findOnlineStocks(
           item.matchedProduct,
         );
-        const storeStock = productStock.find((stock) => stock.location === 6);
-        if (storeStock && variantId) {
-          await this.updateProductStock(variantId, 6, storeStock.quantity);
+        if (onlineStocks.length > 0 && variantId) {
+          await this.updateProductStock(
+            variantId,
+            NEORAMA_DEPO_LOCATION,
+            sumStockQuantity(onlineStocks),
+          );
         }
       }
     } catch (error) {
@@ -4209,7 +4213,19 @@ export class ShopifyService {
             `Fetched product stocks for ${item.shopifyId}:`,
             productStocks,
           );
-          for (const stock of productStocks) {
+          // Online satış depolarının toplamı Shopify'da Neorama Depo'ya yazılır
+          const isOnlineStock = (stock: { location: number }) =>
+            ONLINE_STOCK_LOCATIONS.includes(stock.location);
+          const onlineStocks = productStocks.filter(isOnlineStock);
+          const stocksToSend: { location: number; quantity: number }[] =
+            productStocks.filter((stock) => !isOnlineStock(stock));
+          if (onlineStocks.length > 0) {
+            stocksToSend.push({
+              location: NEORAMA_DEPO_LOCATION,
+              quantity: sumStockQuantity(onlineStocks),
+            });
+          }
+          for (const stock of stocksToSend) {
             try {
               if (!item.shopifyId) {
                 this.logger.warn(

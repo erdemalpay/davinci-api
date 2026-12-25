@@ -612,7 +612,6 @@ export class HepsiburadaService {
         hepsiburadaProducts.map((product) => [product.hbSku, product]),
       );
 
-      const ONLINE_STORE_LOCATION_ID = 6;
       const inventoryUpdates = [];
 
       for (const item of menuItems) {
@@ -624,11 +623,9 @@ export class HepsiburadaService {
         let stockValue = 0;
         if (item.matchedProduct) {
           try {
-            const productStocks =
-              await this.accountingService.findProductStockByLocation(
-                item.matchedProduct,
-                ONLINE_STORE_LOCATION_ID,
-              );
+            const productStocks = await this.accountingService.findOnlineStocks(
+              item.matchedProduct,
+            );
             stockValue = productStocks.reduce(
               (total, stock) => total + (stock.quantity || 0),
               0,
