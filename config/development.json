@@ -30,5 +30,6 @@
     "https://oyunal.davinciboardgame.com",
     "https://kutuoyunual.com"
   ],
-  "migrationEnabled": false
+  "migrationEnabled": false,
+  "assistantRulesEnabled": true
 }
