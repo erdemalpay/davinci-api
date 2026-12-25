@@ -244,7 +244,7 @@ export class LocationService {
       isVisibleInOrder: false,
       isVisibleInBaseQuantity: false,
     });
-    this.websocketGateway.emitLocationChanged();
+    await this.websocketGateway.emitLocationChanged();
     return location;
   }
 
@@ -261,6 +261,6 @@ export class LocationService {
   // stok geçmişinde adı görünmeye devam etsin diye silinmez, arşivlenir
   async archiveFairLocation(id: number) {
     await this.locationModel.findByIdAndUpdate(id, { isArchived: true });
-    this.websocketGateway.emitLocationChanged();
+    await this.websocketGateway.emitLocationChanged();
   }
 }

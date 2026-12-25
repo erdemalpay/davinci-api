@@ -136,7 +136,7 @@ export class FairService {
         user,
         location,
         NEORAMA_DEPO_LOCATION,
-        String(stock.product),
+        stock.product as unknown as string,
         stock.quantity,
       );
     }
@@ -186,7 +186,7 @@ export class FairService {
     const remaining = new Map(
       stocks
         .filter((stock) => stock.location === NEORAMA_DEPO_LOCATION)
-        .map((stock) => [String(stock.product), stock.quantity]),
+        .map((stock) => [stock.product as unknown as string, stock.quantity]),
     );
     const missing = new Set<string>();
     for (const row of rows) {
