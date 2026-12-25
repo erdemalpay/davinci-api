@@ -54,3 +54,51 @@ describe('LocationService archiving', () => {
     expect(model.findByIdAndUpdate).toHaveBeenCalled();
   });
 });
+
+describe('LocationService fair location', () => {
+  it('opens a location that holds stock and sells, hidden from table orders', async () => {
+    const model = { create: jest.fn().mockResolvedValue({ _id: 17 }) };
+    const gateway = { emitLocationChanged: jest.fn() };
+    const service = new LocationService(
+      model as never,
+      gateway as never,
+      {} as never,
+    );
+    await expect(service.createFairLocation('CerModern')).resolves.toEqual({
+      _id: 17,
+    });
+    expect(model.create).toHaveBeenCalledWith({
+      name: 'CerModern',
+      type: [2, 3],
+      active: true,
+      isVisibleInOrder: false,
+      isVisibleInBaseQuantity: false,
+    });
+    expect(gateway.emitLocationChanged).toHaveBeenCalledTimes(1);
+  });
+
+  it('archives the location of a finished or deleted fair and frees its name', async () => {
+    const model = {
+      findByIdAndUpdate: jest.fn(),
+      exists: jest.fn().mockResolvedValue(null),
+    };
+    const gateway = { emitLocationChanged: jest.fn() };
+    const service = new LocationService(
+      model as never,
+      gateway as never,
+      {} as never,
+    );
+    await service.archiveFairLocation(17);
+    expect(model.findByIdAndUpdate).toHaveBeenCalledWith(17, {
+      isArchived: true,
+    });
+    expect(gateway.emitLocationChanged).toHaveBeenCalledTimes(1);
+
+    await service.isNameInUse('CerModern', 18);
+    expect(model.exists).toHaveBeenCalledWith({
+      name: 'CerModern',
+      isArchived: { $ne: true },
+      _id: { $ne: 18 },
+    });
+  });
+});

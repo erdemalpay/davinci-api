@@ -344,6 +344,26 @@ export class OrderService {
 
     return result;
   }
+  // İptal edilenler dışında o lokasyonda girilmiş sipariş var mı
+  async hasOrderAtLocation(location: number) {
+    const order = await this.orderModel.exists({
+      location,
+      quantity: { $gt: 0 },
+      status: { $ne: OrderStatus.CANCELLED },
+    });
+    return !!order;
+  }
+
+  // O lokasyonda ödemesi tamamlanmamış sipariş var mı
+  async hasUnpaidOrderAtLocation(location: number) {
+    const order = await this.orderModel.exists({
+      location,
+      status: { $nin: [OrderStatus.CANCELLED, OrderStatus.RETURNED] },
+      $expr: { $lt: ['$paidQuantity', '$quantity'] },
+    });
+    return !!order;
+  }
+
   async findQueryOrders(query: OrderQueryDto) {
     const filterQuery: Record<string, unknown> = {
       quantity: { $gt: 0 },
@@ -552,7 +572,7 @@ export class OrderService {
         .find(orderFilterQuery)
         .populate(
           'table',
-          'date _id name isOnlineSale finishHour type startHour',
+          'date _id name isOnlineSale finishHour type startHour status',
         )
         .sort({ createdAt: -1 })
         .exec();

@@ -29,6 +29,7 @@ import { AssistantModule } from './modules/assistant/assistant.module';
 import { EducationModule } from './modules/education/education.module';
 import { EventSurveyModule } from './modules/event-survey/event-survey.module';
 import { ExpirationModule } from './modules/expiration/expiration.module';
+import { FairModule } from './modules/fair/fair.module';
 import { GameModule } from './modules/game/game.module';
 import { GameplayModule } from './modules/gameplay/gameplay.module';
 import { GameplayTimeModule } from './modules/gameplaytime/gameplaytime.module';
@@ -132,6 +133,7 @@ const modules = [
   MonthlyActivityModule,
   EventSurveyModule,
   TournamentModule,
+  FairModule,
   ConsumerModule,
   AssignmentModule,
   AssignmentReminderModule,

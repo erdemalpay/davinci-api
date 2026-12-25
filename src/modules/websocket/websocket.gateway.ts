@@ -398,6 +398,10 @@ export class AppWebSocketGateway {
     this.server.emit('tournamentChanged');
   }
 
+  emitFairChanged() {
+    this.server.emit('fairChanged');
+  }
+
   emitRetailerChanged() {
     this.server.emit('retailerChanged');
   }
