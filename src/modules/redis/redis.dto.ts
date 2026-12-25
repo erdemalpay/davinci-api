@@ -23,6 +23,7 @@ export enum RedisKeys {
   TableLock = 'table-lock',
   OrderLock = 'order-lock',
   TournamentLock = 'tournament-lock',
+  FairLock = 'fair-lock',
   ShopifyCustomerCursors = 'shopify-customer-cursors',
   ShopifyCustomerCount = 'shopify-customer-count',
   ShopifyDiscountAllCache = 'shopify-discount-all',

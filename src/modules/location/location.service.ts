@@ -234,4 +234,33 @@ export class LocationService {
     this.websocketGateway.emitLocationChanged();
     return location;
   }
+
+  // Fuarın hem stoğu hem satışı kendi lokasyonunda durur; masa siparişlerinde seçilmez
+  async createFairLocation(name: string) {
+    const location = await this.locationModel.create({
+      name,
+      type: [2, 3],
+      active: true,
+      isVisibleInOrder: false,
+      isVisibleInBaseQuantity: false,
+    });
+    this.websocketGateway.emitLocationChanged();
+    return location;
+  }
+
+  // Arşivlenmiş (bitmiş ya da silinmiş fuar gibi) lokasyonun adı yeniden kullanılabilir
+  isNameInUse(name: string, exceptId?: number) {
+    return this.locationModel.exists({
+      name,
+      isArchived: { $ne: true },
+      _id: { $ne: exceptId },
+    });
+  }
+
+  // Biten ya da silinen fuarın lokasyonu stok ekranlarından kalkar; gelirde ve
+  // stok geçmişinde adı görünmeye devam etsin diye silinmez, arşivlenir
+  async archiveFairLocation(id: number) {
+    await this.locationModel.findByIdAndUpdate(id, { isArchived: true });
+    this.websocketGateway.emitLocationChanged();
+  }
 }
