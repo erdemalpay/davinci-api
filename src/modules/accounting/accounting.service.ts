@@ -2403,8 +2403,8 @@ export class AccountingService {
 
   updateExternalStocks(productId: string, location: number, quantity: number) {
     this.updateShopifyStock(productId, location, quantity);
-    this.updateTrendyolStock(productId, location);
-    this.updateHepsiburadaStock(productId, location);
+    void this.updateTrendyolStock(productId, location);
+    void this.updateHepsiburadaStock(productId, location);
     void this.updateN11Stock(productId, location);
     void this.updateIdefixStock(productId, location);
   }
@@ -3011,7 +3011,7 @@ export class AccountingService {
     }
     // Hepsiburada'ya final stok değerini direkt gönder
     // TO-DO STAGING-HEPSIBURADA'DA SİPARİŞ OLUŞTURDUĞUMDA HB'nin stoğunun düşmediğini gördüm o yüzden bunu koydum, canlıya çıkınca, sipariş oluşturulduğunda HB'de gerçekleşen stok değişimini tekrar incelememiz gerekiyor.
-    this.updateHepsiburadaStock(updates?.product, updates?.location);
+    void this.updateHepsiburadaStock(updates?.product, updates?.location);
     void this.updateN11Stock(updates?.product, updates?.location);
     void this.updateIdefixStock(updates?.product, updates?.location);
     this.websocketGateway.emitStockChanged();
@@ -3162,10 +3162,10 @@ export class AccountingService {
       }
       // Eğer order Trendyol'dan geliyorsa, Trendyol zaten kendi stoğunu düşürüyor, tekrar update yapma
       if (status !== StockHistoryStatusEnum.TRENDYOLORDERCREATE) {
-        this.updateTrendyolStock(stock.product?._id, stock.location);
+        void this.updateTrendyolStock(stock.product?._id, stock.location);
       }
       // Hepsiburada kendi stoğunu otomatik düşürmez, her zaman güncellememiz gerekiyor
-      this.updateHepsiburadaStock(stock.product?._id, stock.location);
+      void this.updateHepsiburadaStock(stock.product?._id, stock.location);
       void this.updateN11Stock(stock.product?._id, stock.location);
       void this.updateIdefixStock(stock.product?._id, stock.location);
       this.activityService.addActivity(
@@ -3369,10 +3369,13 @@ export class AccountingService {
       }
       // Eğer order Trendyol'dan geliyorsa, Trendyol zaten kendi stoğunu düşürüyor, tekrar update yapma
       if (consumptStatus !== StockHistoryStatusEnum.TRENDYOLORDERCREATE) {
-        this.updateTrendyolStock(consumptStockDto.product, stock.location);
+        void this.updateTrendyolStock(consumptStockDto.product, stock.location);
       }
       // Hepsiburada kendi stoğunu otomatik düşürmez, her zaman güncellememiz gerekiyor
-      this.updateHepsiburadaStock(consumptStockDto.product, stock.location);
+      void this.updateHepsiburadaStock(
+        consumptStockDto.product,
+        stock.location,
+      );
       void this.updateN11Stock(consumptStockDto.product, stock.location);
       void this.updateIdefixStock(consumptStockDto.product, stock.location);
       return stock;
