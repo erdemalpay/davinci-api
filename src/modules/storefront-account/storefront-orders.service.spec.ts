@@ -284,6 +284,12 @@ describe('editRequestPlan', () => {
 });
 
 describe('StorefrontOrdersService', () => {
+  // Servis gerçek saati okur; örnek siparişler NOW'a göre kurulu
+  beforeEach(() => {
+    jest.useFakeTimers().setSystemTime(NOW);
+  });
+  afterEach(() => jest.useRealTimers());
+
   const setup = (shopifyOrder: any) => {
     const calls: { query: string; variables: any }[] = [];
     const shopifyService = {
