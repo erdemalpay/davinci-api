@@ -719,10 +719,18 @@ export class StorefrontOrdersService implements OnModuleInit {
     try {
       const since = new Date(now.getTime() - 2 * DAY_MS).toISOString();
       const data = await this.shopifyService.adminGraphQL<any>(
+        // Only what refundProblem and alertStaff read: ORDER_FIELDS for 50
+        // orders costs more than Shopify's 1000-point query limit.
         `query CancelledRefunds($query: String!) {
           orders(first: 50, query: $query) {
             nodes {
-              ${ORDER_FIELDS}
+              id
+              name
+              note
+              tags
+              cancelledAt
+              currentTotalPriceSet { shopMoney { amount } }
+              customer { id displayName defaultEmailAddress { emailAddress } }
               totalReceivedSet { shopMoney { amount } }
               totalRefundedSet { shopMoney { amount } }
               transactions(first: 20) { kind status errorCode }
