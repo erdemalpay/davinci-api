@@ -68,40 +68,18 @@ const order = (overrides: Record<string, any> = {}) => ({
 const tr = (local: string) => new Date(`${local}+03:00`);
 
 describe('cancelDeadline', () => {
-  it('closes at the morning label run for orders placed before 08:00', () => {
-    expect(cancelDeadline(tr('2026-12-21T07:59:00'))).toEqual(
-      tr('2026-12-21T08:00:00'),
-    );
-  });
-
-  it('closes at 12:00 for orders placed in the morning', () => {
-    expect(cancelDeadline(tr('2026-12-21T08:00:00'))).toEqual(
-      tr('2026-12-21T12:00:00'),
-    );
-    expect(cancelDeadline(tr('2026-12-21T11:59:00'))).toEqual(
-      tr('2026-12-21T12:00:00'),
-    );
-  });
-
-  it('stays open until the next label morning for afternoon orders', () => {
-    expect(cancelDeadline(tr('2026-12-21T12:00:00'))).toEqual(
-      tr('2026-12-22T08:00:00'),
-    );
-    expect(cancelDeadline(tr('2026-12-21T23:30:00'))).toEqual(
-      tr('2026-12-22T08:00:00'),
-    );
-  });
-
-  it('skips Sunday', () => {
-    expect(cancelDeadline(tr('2026-12-26T15:00:00'))).toEqual(
-      tr('2026-12-28T08:00:00'),
-    );
-    expect(cancelDeadline(tr('2026-12-27T09:00:00'))).toEqual(
-      tr('2026-12-28T08:00:00'),
-    );
-    expect(cancelDeadline(tr('2026-12-26T09:00:00'))).toEqual(
-      tr('2026-12-26T12:00:00'),
-    );
+  // placed at (TR) -> direct cancel closes at (TR)
+  it.each([
+    ['2026-12-21T07:59:00', '2026-12-21T08:00:00'], // before the label run
+    ['2026-12-21T08:00:00', '2026-12-21T12:00:00'], // morning: midday run
+    ['2026-12-21T11:59:00', '2026-12-21T12:00:00'],
+    ['2026-12-21T12:00:00', '2026-12-22T08:00:00'], // afternoon: next morning
+    ['2026-12-21T23:30:00', '2026-12-22T08:00:00'],
+    ['2026-12-26T09:00:00', '2026-12-26T12:00:00'], // Saturday morning
+    ['2026-12-26T15:00:00', '2026-12-28T08:00:00'], // skips Sunday
+    ['2026-12-27T09:00:00', '2026-12-28T08:00:00'], // placed on Sunday
+  ])('%s -> %s', (placed, closes) => {
+    expect(cancelDeadline(tr(placed))).toEqual(tr(closes));
   });
 });
 
