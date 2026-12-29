@@ -423,11 +423,19 @@ describe('editRequestPlan', () => {
 });
 
 describe('StorefrontOrdersService', () => {
-  const setup = (shopifyOrder: any) => {
+  // Servis gerçek saati okur; örnek siparişler NOW'a göre kurulu
+  beforeEach(() => {
+    jest.useFakeTimers().setSystemTime(NOW);
+  });
+  afterEach(() => jest.useRealTimers());
+
+  const setup = (shopifyOrder: any, cancelledOrders: any[] = []) => {
     const calls: { query: string; variables: any }[] = [];
     const shopifyService = {
       adminGraphQL: jest.fn(async (query: string, variables: any) => {
         calls.push({ query, variables });
+        if (query.includes('CancelledRefunds'))
+          return { orders: { nodes: cancelledOrders } };
         if (query.includes('order(id:')) return { order: shopifyOrder };
         if (query.includes('nodes(ids:')) return { nodes: [shopifyOrder] };
         if (query.includes('orderCancel'))
@@ -589,9 +597,7 @@ describe('StorefrontOrdersService', () => {
       }),
     );
   });
-});
 
-describe('StorefrontOrdersService refund check', () => {
   it('alerts the team once and tags orders whose refund failed', async () => {
     const failed = order({
       name: '#9172',
@@ -608,26 +614,9 @@ describe('StorefrontOrdersService refund check', () => {
       totalRefundedSet: { shopMoney: { amount: '100.0' } },
       transactions: [{ kind: 'REFUND', status: 'SUCCESS' }],
     });
-    const calls: { query: string; variables: any }[] = [];
-    const shopifyService = {
-      adminGraphQL: jest.fn(async (query: string, variables: any) => {
-        calls.push({ query, variables });
-        if (query.includes('CancelledRefunds'))
-          return { orders: { nodes: [failed, fine] } };
-        return {};
-      }),
-      adminOrderUrl: (id: string) => `https://admin/orders/${id}`,
-    };
-    const notificationService = {
-      findAllEventNotifications: jest.fn(async () => []),
-      createNotification: jest.fn(async () => ({})),
-    };
-    const mailService = { sendMail: jest.fn(async () => ({})) };
-    const service = new StorefrontOrdersService(
-      shopifyService as any,
-      notificationService as any,
-      mailService as any,
-      {} as any,
+    const { service, calls, notificationService, mailService } = setup(
+      order(),
+      [failed, fine],
     );
     await service.checkCancelledRefunds(new Date('2026-12-17T08:30:00Z'));
 
