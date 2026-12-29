@@ -38,6 +38,13 @@ import {
 // - delivered: a return request (Shopify return awaiting approval) within
 //   RETURN_DAYS; we pay the return shipping once we approve it.
 // Every action alerts the team in the panel and at STAFF_EMAIL.
+//
+// Label cutoff (found 2026-12-17, #9172): Pax does NOT create the Shopify
+// fulfillment when the label is printed (~08:00 TR). It posts them later in
+// one bulk run (weekdays ~14:35/15:02, Saturday ~13:00) for the orders placed
+// until ~12:00. So "no fulfillment" alone is not "no label": a shipping order
+// can only be cancelled directly until the label run that picks it up; after
+// that the customer can only send a cancel request (see cancelDeadline).
 // Shopify's own customer account also lets buyers request the removal of
 // unfulfilled items (RequestedOrderEdit, 2026-10). Those follow the same
 // rules (decided 2026-12-04): whole order, no label -> cancelled right away;
@@ -52,12 +59,21 @@ export const CANCEL_REQUEST_TAG = 'iptal-talebi';
 export const RETURN_REQUEST_TAG = 'iade-talebi';
 export const CUSTOMER_CANCELLED_TAG = 'musteri-iptal';
 export const STAFF_EMAIL = 'destek@davinciboardgame.com';
+// Tagged once the team was told that a customer cancellation's refund failed.
+export const REFUND_ALERT_TAG = 'iade-hatasi';
+// Labels are printed from LABEL_HOUR; orders placed before MIDDAY_RUN_HOUR are
+// also labelled the same day. No labels on Sunday. Istanbul has no DST.
+export const LABEL_HOUR = 8;
+export const MIDDAY_RUN_HOUR = 12;
+const ISTANBUL_OFFSET_MS = 3 * 60 * 60 * 1000;
+// A refund Shopify still has not confirmed after this long is reported too.
+const REFUND_GRACE_MS = 30 * 60 * 1000;
 const MAX_ORDERS_PER_REQUEST = 50;
 const DAY_MS = 24 * 60 * 60 * 1000;
 
 export type OrderStage =
   | 'cancel' // customer can cancel now
-  | 'cancel_request' // label exists: customer can ask us to cancel
+  | 'cancel_request' // label (probably) exists: customer can ask us to cancel
   | 'cancel_requested' // already asked
   | 'return' // delivered and within the return window
   | 'return_expired' // delivered, window closed
@@ -156,10 +172,38 @@ export interface ReturnableItem {
   quantity: number;
 }
 
+/**
+ * Pure: until when a shipping order placed at `createdAt` may be cancelled
+ * directly, i.e. the start of the label run that will pick it up.
+ */
+export function cancelDeadline(createdAt: Date): Date {
+  const local = new Date(createdAt.getTime() + ISTANBUL_OFFSET_MS);
+  const at = (day: Date, hour: number) =>
+    new Date(
+      Date.UTC(
+        day.getUTCFullYear(),
+        day.getUTCMonth(),
+        day.getUTCDate(),
+        hour,
+      ) - ISTANBUL_OFFSET_MS,
+    );
+  const isLabelDay = (day: Date) => day.getUTCDay() !== 0;
+  if (isLabelDay(local)) {
+    const hour = local.getUTCHours();
+    if (hour < LABEL_HOUR) return at(local, LABEL_HOUR);
+    if (hour < MIDDAY_RUN_HOUR) return at(local, MIDDAY_RUN_HOUR);
+  }
+  let next = new Date(local.getTime() + DAY_MS);
+  while (!isLabelDay(next)) next = new Date(next.getTime() + DAY_MS);
+  return at(next, LABEL_HOUR);
+}
+
 export interface OrderState {
   id: string;
   name: string;
   stage: OrderStage;
+  // Shipping orders without a fulfillment: when direct cancelling closes.
+  cancelDeadline: string | null;
   returnDeadline: string | null;
   returnableItems: ReturnableItem[];
   returns: { status: string; createdAt: string }[];
@@ -178,6 +222,7 @@ export function orderState(order: any, now = new Date()): OrderState {
     id: numericId(order?.id),
     name: order?.name ?? '',
     stage: 'none',
+    cancelDeadline: null,
     returnDeadline: null,
     returnableItems: [],
     returns,
@@ -192,11 +237,30 @@ export function orderState(order: any, now = new Date()): OrderState {
     return base;
   }
 
-  if (fulfillments.length === 0) return { ...base, stage: 'cancel' };
-
   const isPickup = (order?.fulfillmentOrders?.nodes ?? []).some(
     (fo: any) => fo?.deliveryMethod?.methodType === 'PICK_UP',
   );
+  const cancelRequestStage = (): OrderStage =>
+    (order.tags ?? []).includes(CANCEL_REQUEST_TAG)
+      ? 'cancel_requested'
+      : 'cancel_request';
+
+  if (fulfillments.length === 0) {
+    // Pick-up orders get no label: the hand-over creates the fulfillment.
+    if (isPickup) return { ...base, stage: 'cancel' };
+    const created = Date.parse(order.createdAt);
+    if (Number.isNaN(created)) return { ...base, stage: 'cancel' };
+    const deadline = cancelDeadline(new Date(created));
+    if (now.getTime() < deadline.getTime()) {
+      return {
+        ...base,
+        stage: 'cancel',
+        cancelDeadline: deadline.toISOString(),
+      };
+    }
+    return { ...base, stage: cancelRequestStage() };
+  }
+
   // When was everything delivered? Pick-up orders are handed over when the
   // fulfillment is created.
   let deliveredAt: number | null = 0;
@@ -217,13 +281,7 @@ export function orderState(order: any, now = new Date()): OrderState {
     deliveredAt = Math.max(deliveredAt, delivered);
   }
 
-  if (deliveredAt === null) {
-    const requested = (order.tags ?? []).includes(CANCEL_REQUEST_TAG);
-    return {
-      ...base,
-      stage: requested ? 'cancel_requested' : 'cancel_request',
-    };
-  }
+  if (deliveredAt === null) return { ...base, stage: cancelRequestStage() };
 
   const deadline = new Date(deliveredAt + RETURN_DAYS * DAY_MS);
   const returnedQty: Record<string, number> = {};
@@ -337,6 +395,29 @@ export function editRequestPlan(order: any, now = new Date()): EditRequestPlan {
   return { ...plan, action: 'request' };
 }
 
+export type RefundProblem = 'failed' | 'missing' | null;
+
+/**
+ * Pure: is the money of a customer-cancelled order still not refunded?
+ * 'failed' = the gateway rejected the refund (e.g. PayTR PROCESSING_ERROR,
+ * #9172); 'missing' = no refund confirmed REFUND_GRACE_MS after the cancel.
+ */
+export function refundProblem(order: any, now = new Date()): RefundProblem {
+  if (!order?.cancelledAt) return null;
+  if ((order.tags ?? []).includes(REFUND_ALERT_TAG)) return null;
+  const received = Number(order.totalReceivedSet?.shopMoney?.amount ?? 0);
+  const refunded = Number(order.totalRefundedSet?.shopMoney?.amount ?? 0);
+  if (!(received - refunded > 0.01)) return null;
+  const failed = (order.transactions ?? []).some(
+    (t: any) =>
+      t?.kind === 'REFUND' && (t.status === 'FAILURE' || t.status === 'ERROR'),
+  );
+  if (failed) return 'failed';
+  const cancelled = Date.parse(order.cancelledAt);
+  if (now.getTime() - cancelled >= REFUND_GRACE_MS) return 'missing';
+  return null;
+}
+
 type StaffAlert = {
   order: any;
   headline: string;
@@ -420,7 +501,7 @@ export class StorefrontOrdersService implements OnModuleInit {
     if (state.stage !== 'cancel') {
       throw badRequest(
         state.stage === 'cancel_request' || state.stage === 'cancel_requested'
-          ? 'Siparişin kargo etiketi oluştu; iptal talebi gönderebilirsin.'
+          ? 'Siparişin kargo hazırlığı başladı; iptal talebi gönderebilirsin.'
           : 'Bu sipariş artık iptal edilemiyor.',
       );
     }
@@ -439,7 +520,7 @@ export class StorefrontOrdersService implements OnModuleInit {
       headline: `Müşteri siparişi iptal etti: ${order.name}`,
       messageKey: 'OnlineOrderCancelled',
       lines: [
-        'Sipariş kargo etiketi oluşmadan müşteri tarafından iptal edildi. Ödeme iadesi ve stok iadesi otomatik yapıldı.',
+        'Sipariş kargo etiketi oluşmadan müşteri tarafından iptal edildi. Stok iade edildi, ödeme iadesi başlatıldı; iade başarısız olursa ayrıca uyarı gelir.',
       ],
     });
     return { ok: true, stage: 'none' as OrderStage };
@@ -469,7 +550,7 @@ export class StorefrontOrdersService implements OnModuleInit {
       headline: `İptal talebi: ${order.name}`,
       messageKey: 'OnlineOrderCancelRequested',
       lines: [
-        'Kargo etiketi oluşmuş bir sipariş için müşteri iptal talebi gönderdi. Paket kargoya verilmediyse Pax’ta etiketi silip siparişi iptal edin; verildiyse müşteriye dönün.',
+        'Kargo hazırlığı başlamış (etiketi basılmış olabilir) bir sipariş için müşteri iptal talebi gönderdi. Paket kargoya verilmediyse Pax’ta etiketi silip siparişi iptal edin; verildiyse müşteriye dönün.',
         note ? `Müşteri notu: ${note}` : '',
       ],
     });
@@ -626,6 +707,57 @@ export class StorefrontOrdersService implements OnModuleInit {
     }
   }
 
+  // Customer cancellations whose refund did not go through (the cancel
+  // mutation only starts it; PayTR can still reject it minutes later).
+  @Cron('0 */10 * * * *')
+  async sweepFailedRefunds(now = new Date()) {
+    if (process.env.NODE_ENV !== 'production') return;
+    await this.checkCancelledRefunds(now);
+  }
+
+  async checkCancelledRefunds(now = new Date()) {
+    try {
+      const since = new Date(now.getTime() - 2 * DAY_MS).toISOString();
+      const data = await this.shopifyService.adminGraphQL<any>(
+        `query CancelledRefunds($query: String!) {
+          orders(first: 50, query: $query) {
+            nodes {
+              ${ORDER_FIELDS}
+              totalReceivedSet { shopMoney { amount } }
+              totalRefundedSet { shopMoney { amount } }
+              transactions(first: 20) { kind status errorCode }
+            }
+          }
+        }`,
+        {
+          query: `tag:${CUSTOMER_CANCELLED_TAG} AND -tag:${REFUND_ALERT_TAG} AND updated_at:>='${since}'`,
+        },
+      );
+      for (const order of data?.orders?.nodes ?? []) {
+        const problem = refundProblem(order, now);
+        if (!problem) continue;
+        const left = money(
+          Number(order.totalReceivedSet?.shopMoney?.amount ?? 0) -
+            Number(order.totalRefundedSet?.shopMoney?.amount ?? 0),
+        );
+        await this.addTags(order.id, [REFUND_ALERT_TAG]);
+        await this.alertStaff({
+          order,
+          headline: `İade yapılamadı: ${order.name}`,
+          messageKey: 'OnlineOrderRefundFailed',
+          lines: [
+            problem === 'failed'
+              ? `Müşterinin iptal ettiği siparişin ödeme iadesi ödeme sağlayıcısında başarısız oldu. İade edilmeyen tutar: ${left}.`
+              : `Müşterinin iptal ettiği siparişin ödeme iadesi 30 dakikadır onaylanmadı. İade edilmeyen tutar: ${left}.`,
+            "İadeyi PayTR panelinden ya da Shopify'da siparişten elle yapın ve müşteriye bilgi verin.",
+          ],
+        });
+      }
+    } catch (error) {
+      this.logger.error('Cancelled order refund check failed', error);
+    }
+  }
+
   private async loadOrderWithEdits(orderId: string) {
     const data = await this.shopifyService.adminGraphQL<any>(
       `query StorefrontOrderEdits($id: ID!) {
@@ -662,7 +794,7 @@ export class StorefrontOrdersService implements OnModuleInit {
             headline: `Müşteri siparişi iptal etti: ${order.name}`,
             messageKey: 'OnlineOrderCancelled',
             lines: [
-              'Müşteri Shopify hesabındaki sipariş sayfasından iptal istedi. Kargo etiketi olmadığı için sipariş otomatik iptal edildi; ödeme iadesi ve stok iadesi yapıldı.',
+              'Müşteri Shopify hesabındaki sipariş sayfasından iptal istedi. Kargo etiketi olmadığı için sipariş otomatik iptal edildi; stok iade edildi, ödeme iadesi başlatıldı. İade başarısız olursa ayrıca uyarı gelir.',
             ],
           });
           return;
@@ -676,7 +808,7 @@ export class StorefrontOrdersService implements OnModuleInit {
           'Müşteri siparişteki bazı ürünlerin çıkarılmasını istedi (kısmi iptal). Kargo etiketi varsa Pax’ta silin; ürünleri Shopify’da siparişi düzenleyerek çıkarın ya da müşteriye dönün.';
       } else {
         reason =
-          'Kargo etiketi oluşmuş bir sipariş için müşteri iptal istedi. Paket kargoya verilmediyse Pax’ta etiketi silip siparişi iptal edin; verildiyse müşteriye dönün.';
+          'Kargo hazırlığı başlamış (etiketi basılmış olabilir) bir sipariş için müşteri iptal istedi. Paket kargoya verilmediyse Pax’ta etiketi silip siparişi iptal edin; verildiyse müşteriye dönün.';
       }
 
       await this.appendNote(
