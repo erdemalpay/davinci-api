@@ -4,9 +4,12 @@ jest.mock('@shopify/shopify-api/adapters/node', () => ({}), {
 
 import {
   CANCEL_REQUEST_TAG,
+  cancelDeadline,
   CUSTOMER_CANCELLED_TAG,
   editRequestPlan,
   orderState,
+  REFUND_ALERT_TAG,
+  refundProblem,
   RETURN_REQUEST_TAG,
   STAFF_EMAIL,
   StorefrontOrdersService,
@@ -42,6 +45,8 @@ const order = (overrides: Record<string, any> = {}) => ({
   id: 'gid://shopify/Order/500',
   name: '#8600',
   note: null,
+  // Sunday 14:00 TR: no label before Monday 08:00
+  createdAt: '2026-12-20T11:00:00Z',
   cancelledAt: null,
   displayFinancialStatus: 'PAID',
   tags: [],
@@ -57,6 +62,118 @@ const order = (overrides: Record<string, any> = {}) => ({
   fulfillments: [],
   returns: { nodes: [] },
   ...overrides,
+});
+
+// Istanbul = UTC+3; 2026-12-21 is a Monday, 2026-12-26 a Saturday.
+const tr = (local: string) => new Date(`${local}+03:00`);
+
+describe('cancelDeadline', () => {
+  // placed at (TR) -> direct cancel closes at (TR)
+  it.each([
+    ['2026-12-21T07:59:00', '2026-12-21T08:00:00'], // before the label run
+    ['2026-12-21T08:00:00', '2026-12-21T12:00:00'], // morning: midday run
+    ['2026-12-21T11:59:00', '2026-12-21T12:00:00'],
+    ['2026-12-21T12:00:00', '2026-12-22T08:00:00'], // afternoon: next morning
+    ['2026-12-21T23:30:00', '2026-12-22T08:00:00'],
+    ['2026-12-26T09:00:00', '2026-12-26T12:00:00'], // Saturday morning
+    ['2026-12-26T15:00:00', '2026-12-28T08:00:00'], // skips Sunday
+    ['2026-12-27T09:00:00', '2026-12-28T08:00:00'], // placed on Sunday
+  ])('%s -> %s', (placed, closes) => {
+    expect(cancelDeadline(tr(placed))).toEqual(tr(closes));
+  });
+});
+
+describe('orderState label cutoff', () => {
+  it('allows a direct cancel only until the label run', () => {
+    const o = order({ createdAt: tr('2026-12-21T07:00:00').toISOString() });
+    const before = orderState(o, tr('2026-12-21T07:59:00'));
+    expect(before.stage).toBe('cancel');
+    expect(before.cancelDeadline).toBe(tr('2026-12-21T08:00:00').toISOString());
+    expect(orderState(o, tr('2026-12-21T10:55:00')).stage).toBe(
+      'cancel_request',
+    );
+    expect(
+      orderState(
+        order({ ...o, tags: [CANCEL_REQUEST_TAG] }),
+        tr('2026-12-21T10:55:00'),
+      ).stage,
+    ).toBe('cancel_requested');
+  });
+
+  it('never closes pick-up orders before the hand-over', () => {
+    const o = order({
+      createdAt: tr('2026-12-21T07:00:00').toISOString(),
+      fulfillmentOrders: {
+        nodes: [{ deliveryMethod: { methodType: 'PICK_UP' } }],
+      },
+    });
+    const state = orderState(o, tr('2026-12-23T10:00:00'));
+    expect(state.stage).toBe('cancel');
+    expect(state.cancelDeadline).toBeNull();
+  });
+
+  it('turns a Shopify whole-order request after the cutoff into a cancel request', () => {
+    const plan = editRequestPlan(
+      editedOrder(WHOLE, {
+        createdAt: tr('2026-12-21T09:00:00').toISOString(),
+      }),
+      tr('2026-12-21T13:00:00'),
+    );
+    expect(plan.action).toBe('request');
+  });
+});
+
+describe('refundProblem', () => {
+  const cancelled = (overrides: Record<string, any> = {}) =>
+    order({
+      cancelledAt: '2026-12-17T07:55:09Z',
+      tags: [CUSTOMER_CANCELLED_TAG],
+      totalReceivedSet: { shopMoney: { amount: '4267.0' } },
+      totalRefundedSet: { shopMoney: { amount: '0.0' } },
+      transactions: [{ kind: 'SALE', status: 'SUCCESS' }],
+      ...overrides,
+    });
+  const later = (minutes: number) =>
+    new Date(Date.parse('2026-12-17T07:55:09Z') + minutes * 60 * 1000);
+
+  it('reports a refund the gateway rejected (#9172)', () => {
+    const o = cancelled({
+      transactions: [
+        { kind: 'SALE', status: 'SUCCESS' },
+        { kind: 'REFUND', status: 'FAILURE', errorCode: 'PROCESSING_ERROR' },
+      ],
+    });
+    expect(refundProblem(o, later(5))).toBe('failed');
+  });
+
+  it('waits a while for a pending refund, then reports it', () => {
+    expect(refundProblem(cancelled(), later(5))).toBeNull();
+    expect(refundProblem(cancelled(), later(31))).toBe('missing');
+  });
+
+  it('is quiet once refunded, for unpaid orders and after the alert', () => {
+    const refunded = cancelled({
+      totalRefundedSet: { shopMoney: { amount: '4267.0' } },
+      transactions: [
+        { kind: 'REFUND', status: 'FAILURE' },
+        { kind: 'REFUND', status: 'SUCCESS' },
+      ],
+    });
+    expect(refundProblem(refunded, later(60))).toBeNull();
+    expect(
+      refundProblem(
+        cancelled({ totalReceivedSet: { shopMoney: { amount: '0.0' } } }),
+        later(60),
+      ),
+    ).toBeNull();
+    expect(
+      refundProblem(
+        cancelled({ tags: [CUSTOMER_CANCELLED_TAG, REFUND_ALERT_TAG] }),
+        later(60),
+      ),
+    ).toBeNull();
+    expect(refundProblem(order(), later(60))).toBeNull();
+  });
 });
 
 describe('orderState', () => {
@@ -290,11 +407,13 @@ describe('StorefrontOrdersService', () => {
   });
   afterEach(() => jest.useRealTimers());
 
-  const setup = (shopifyOrder: any) => {
+  const setup = (shopifyOrder: any, cancelledOrders: any[] = []) => {
     const calls: { query: string; variables: any }[] = [];
     const shopifyService = {
       adminGraphQL: jest.fn(async (query: string, variables: any) => {
         calls.push({ query, variables });
+        if (query.includes('CancelledRefunds'))
+          return { orders: { nodes: cancelledOrders } };
         if (query.includes('order(id:')) return { order: shopifyOrder };
         if (query.includes('nodes(ids:')) return { nodes: [shopifyOrder] };
         if (query.includes('orderCancel'))
@@ -452,6 +571,52 @@ describe('StorefrontOrdersService', () => {
       expect.objectContaining({
         message: expect.objectContaining({
           key: 'OnlineOrderCancelRequested',
+        }),
+      }),
+    );
+  });
+
+  it('alerts the team once and tags orders whose refund failed', async () => {
+    const failed = order({
+      name: '#9172',
+      cancelledAt: '2026-12-17T07:55:09Z',
+      tags: [CUSTOMER_CANCELLED_TAG],
+      totalReceivedSet: { shopMoney: { amount: '4267.0' } },
+      totalRefundedSet: { shopMoney: { amount: '0.0' } },
+      transactions: [{ kind: 'REFUND', status: 'FAILURE' }],
+    });
+    const fine = order({
+      id: 'gid://shopify/Order/501',
+      cancelledAt: '2026-12-17T07:55:09Z',
+      totalReceivedSet: { shopMoney: { amount: '100.0' } },
+      totalRefundedSet: { shopMoney: { amount: '100.0' } },
+      transactions: [{ kind: 'REFUND', status: 'SUCCESS' }],
+    });
+    const { service, calls, notificationService, mailService } = setup(
+      order(),
+      [failed, fine],
+    );
+    await service.checkCancelledRefunds(new Date('2026-12-17T08:30:00Z'));
+
+    const search = calls.find((c) => c.query.includes('CancelledRefunds'));
+    expect(search.variables.query).toContain(`-tag:${REFUND_ALERT_TAG}`);
+    const tags = calls.filter((c) => c.query.includes('tagsAdd'));
+    expect(tags).toHaveLength(1);
+    expect(tags[0].variables).toEqual({
+      id: failed.id,
+      tags: [REFUND_ALERT_TAG],
+    });
+    expect(notificationService.createNotification).toHaveBeenCalledTimes(1);
+    expect(notificationService.createNotification).toHaveBeenCalledWith(
+      expect.objectContaining({
+        message: expect.objectContaining({ key: 'OnlineOrderRefundFailed' }),
+      }),
+    );
+    expect(mailService.sendMail).toHaveBeenCalledWith(
+      expect.objectContaining({
+        to: STAFF_EMAIL,
+        variables: expect.objectContaining({
+          headline: 'İade yapılamadı: #9172',
         }),
       }),
     );
