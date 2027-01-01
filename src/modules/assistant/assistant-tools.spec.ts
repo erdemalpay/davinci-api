@@ -5,6 +5,7 @@ const game = (o: Partial<CatalogGame>): CatalogGame => ({
   searchNames: toSearchNames(o.name ?? 'G'),
   id: 1,
   name: 'G',
+  bggId: null,
   playersMin: 2,
   playersMax: 4,
   best: [],

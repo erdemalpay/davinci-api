@@ -9,6 +9,7 @@ import {
 
 // bgggames kaydının kullandığımız alanları.
 export interface BggData {
+  GameId?: number;
   PlayersMin?: number;
   PlayersMax?: number;
   PlayTimeMin?: number;
@@ -37,6 +38,8 @@ export interface WebsiteGame {
 export interface CatalogGame {
   id: number;
   name: string;
+  // BGG numarası: kural metni RulesPal'dan bununla çekilir.
+  bggId: number | null;
   image?: string;
   playersMin: number;
   playersMax: number;
@@ -109,6 +112,7 @@ export const toCatalogGame = (
   return {
     id: game._id,
     name: game.name,
+    bggId: bgg.GameId ?? null,
     image: game.image,
     playersMin: bgg.PlayersMin,
     playersMax: bgg.PlayersMax,

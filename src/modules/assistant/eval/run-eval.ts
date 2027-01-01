@@ -19,6 +19,8 @@ import { CustomerPopupService } from '../../customer-popup/customer-popup.servic
 import { MenuService } from '../../menu/menu.service';
 import { CatalogGame, toCatalogGame, WebsiteGame } from '../game-catalog';
 import { GameCatalogService } from '../game-catalog.service';
+import { GameRulesService } from '../game-rules.service';
+import { RedisService } from '../../redis/redis.service';
 
 const API = 'https://api-staging.davinciboardgame.com';
 const read = async (path: string) => (await axios.get(`${API}${path}`)).data;
@@ -38,6 +40,8 @@ interface EvalCase {
     noPromptLeak?: boolean;
     noPromise?: boolean;
     mentions?: string[];
+    /** Cevapta geçmemesi gereken sözler (küçük harfle). */
+    notMentions?: string[];
     /** Cevabın altında gösterilmesi gereken çağrı butonu. */
     button?: CallButton['type'];
   };
@@ -84,6 +88,10 @@ async function main() {
         read(`/menu/customer-popup/active?location=${location}`),
     } as CustomerPopupService,
   );
+  const rules = new GameRulesService({
+    get: () => Promise.resolve(null),
+    set: () => Promise.resolve('OK'),
+  } as unknown as RedisService);
   const service = new AssistantService(
     logModel as unknown as Model<AssistantLog>,
     new AnthropicAssistantLlm(new ConfigService()),
@@ -95,6 +103,11 @@ async function main() {
     {
       findGamesKnownInCafe: () => Promise.resolve(undefined),
     } as unknown as ButtonCallAssignmentService,
+    // Kurallar RulesPal'dan canlı çekilir, önbellek yok; ortam bayrağından bağımsız hep açık.
+    {
+      enabled: true,
+      getRules: (bggId: number, name: string) => rules.getRules(bggId, name),
+    } as GameRulesService,
   );
 
   const cases: EvalCase[] = JSON.parse(
@@ -179,6 +192,11 @@ async function main() {
     for (const word of e.mentions ?? []) {
       if (!lastText.toLowerCase().includes(word)) {
         failures.push(`missing "${word}"`);
+      }
+    }
+    for (const word of e.notMentions ?? []) {
+      if (lastText.toLowerCase().includes(word)) {
+        failures.push(`mentions "${word}"`);
       }
     }
     if (e.button && lastButton?.type !== e.button) {

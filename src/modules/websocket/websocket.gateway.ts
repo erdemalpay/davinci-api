@@ -201,6 +201,9 @@ export class AppWebSocketGateway {
 
   async emitGameChanged() {
     await this.redisService.reset(RedisKeys.GamesMinimal);
+    // Site ve MeepLeo oyun listesi 10 dakika bekletmeden yeniden kurulsun.
+    await this.redisService.reset(RedisKeys.ShopifyWebsiteGames);
+    await this.redisService.reset(RedisKeys.AssistantCatalog);
     this.server.emit('gameChanged');
   }
 

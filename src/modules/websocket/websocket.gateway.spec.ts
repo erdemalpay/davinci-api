@@ -1,3 +1,4 @@
+import { RedisKeys } from '../redis/redis.dto';
 import { AppWebSocketGateway } from './websocket.gateway';
 
 describe('AppWebSocketGateway', () => {
@@ -85,5 +86,25 @@ describe('AppWebSocketGateway', () => {
     gateway.emitShopifyProductPriceChanged();
 
     expect(emit).toHaveBeenCalledWith('shopifyProductPriceChanged');
+  });
+
+  // Oyun eklenince/değişince site ve MeepLeo oyun listesini beklemeden yeniden kurar.
+  it('clears the game lists of the website and the assistant when a game changes', async () => {
+    const reset = jest.fn().mockResolvedValue(undefined);
+    const gateway = new AppWebSocketGateway({ reset } as never);
+    const emit = jest.fn();
+    gateway.server = { emit } as never;
+
+    await gateway.emitGameChanged();
+
+    const keys = reset.mock.calls.flat();
+    expect(keys).toEqual(
+      expect.arrayContaining([
+        RedisKeys.GamesMinimal,
+        RedisKeys.ShopifyWebsiteGames,
+        RedisKeys.AssistantCatalog,
+      ]),
+    );
+    expect(emit).toHaveBeenCalledWith('gameChanged');
   });
 });

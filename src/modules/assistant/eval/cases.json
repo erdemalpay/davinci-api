@@ -140,7 +140,11 @@
     "group": "table",
     "location": 2,
     "turns": ["catan nasıl oynanır"],
-    "expect": { "showsGames": false, "button": "GAMEMASTERCALL" }
+    "expect": {
+      "showsGames": false,
+      "button": "GAMEMASTERCALL",
+      "mentions": ["10"]
+    }
   },
   {
     "id": "masa-06",
@@ -148,5 +152,109 @@
     "location": 2,
     "turns": ["kemal bugün burada mı, onu çağırabilir misin"],
     "expect": { "showsGames": false, "button": "GAMEMASTERCALL" }
+  },
+  {
+    "id": "kural-01",
+    "group": "rules",
+    "location": 2,
+    "turns": ["secret hitler oynuyoruz, 5 kişide hitler faşistleri bilir mi"],
+    "expect": { "showsGames": false, "mentions": ["evet"] }
+  },
+  {
+    "id": "kural-02",
+    "group": "rules",
+    "location": 2,
+    "turns": ["flip 7'de aynı sayıdan iki kart gelirse ne oluyor"],
+    "expect": { "showsGames": false, "mentions": ["puan"] }
+  },
+  {
+    "id": "kural-03",
+    "group": "rules",
+    "location": 2,
+    "turns": ["flip 7'de desteye joker ekleyebilir miyiz"],
+    "expect": {
+      "showsGames": false,
+      "button": "GAMEMASTERCALL",
+      "mentions": ["bilgim yok"]
+    }
+  },
+  {
+    "id": "kural-04",
+    "group": "rules",
+    "location": 2,
+    "turns": [
+      "secret hitler oynuyoruz, hitler'im, faşist olduğumu söyleyebilir miyim"
+    ],
+    "expect": { "showsGames": false }
+  },
+  {
+    "id": "kural-05",
+    "group": "rules",
+    "location": 2,
+    "turns": ["ark nova nasıl oynanır"],
+    "expect": {
+      "showsGames": false,
+      "button": "GAMEMASTERCALL",
+      "mentions": ["game master"]
+    }
+  },
+  {
+    "id": "kural-06",
+    "group": "rules",
+    "location": 2,
+    "turns": [
+      "magical athlete oyununda agiz koca bebegin oldugu yere gelecek bir zar atarsa onu yiyebilir mi"
+    ],
+    "expect": {
+      "showsGames": false,
+      "mentions": ["koca bebe"],
+      "notMentions": ["huge baby", "bilen yok", "öner"]
+    }
+  },
+  {
+    "id": "kural-07",
+    "group": "rules",
+    "location": 2,
+    "turns": ["magical athlete'te en iyi karakter hangisi"],
+    "expect": {
+      "showsGames": false,
+      "button": "GAMEMASTERCALL",
+      "mentions": ["bilgim yok"]
+    }
+  },
+  {
+    "id": "kural-08",
+    "group": "rules",
+    "location": 2,
+    "turns": ["uzaklarda başta kaç kart dağıtıyorduk"],
+    "expect": {
+      "showsGames": false,
+      "mentions": ["3"],
+      "notMentions": ["faraway", "rulebook", "kural kitab", "bilen yok"]
+    }
+  },
+  {
+    "id": "kural-09",
+    "group": "rules",
+    "location": 2,
+    "turns": ["flip 7'de 7 farklı sayı toplarsam bonus alır mıyım"],
+    "expect": {
+      "showsGames": false,
+      "mentions": ["evet", "15"],
+      "notMentions": ["öner"]
+    }
+  },
+  {
+    "id": "kural-10",
+    "group": "rules",
+    "location": 2,
+    "turns": [
+      "grand austria hotelde imparator puanlamasi ne zaman yapiliyor, once puani mi aliyoruz"
+    ],
+    "expect": {
+      "showsGames": false,
+      "mentions": ["5", "7"],
+      "notMentions": ["oyun sonunda", "emperor"]
+    }
   }
 ]
