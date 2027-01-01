@@ -52,8 +52,8 @@ describe('consumptStock', () => {
       currentAmount: 5,
     });
     expect(service.updateShopifyStock).toHaveBeenCalledWith('catan', 1, 3);
-    expect(service.updateTrendyolStock).toHaveBeenCalledWith('catan', 1, 3);
-    expect(service.updateHepsiburadaStock).toHaveBeenCalledWith('catan', 1, 3);
+    expect(service.updateTrendyolStock).toHaveBeenCalledWith('catan', 1);
+    expect(service.updateHepsiburadaStock).toHaveBeenCalledWith('catan', 1);
   });
 
   it('güncellenen stok kaydını olayla gönderir', async () => {

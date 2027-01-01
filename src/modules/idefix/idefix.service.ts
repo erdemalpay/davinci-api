@@ -40,7 +40,6 @@ export class IdefixService {
   private readonly logger = new Logger(IdefixService.name);
   private static readonly INVENTORY_PAGE_SIZE = 500;
   private static readonly INVENTORY_BATCH_SIZE = 200;
-  private readonly OnlineStoreLocation = 6;
 
   constructor(
     private readonly idefixClient: IdefixClient,
@@ -324,9 +323,8 @@ export class IdefixService {
   }
 
   private async getStoreStock(matchedProduct: string): Promise<number> {
-    const stocks = await this.accountingService.findProductStockByLocation(
+    const stocks = await this.accountingService.findOnlineStocks(
       matchedProduct,
-      this.OnlineStoreLocation,
     );
     return sumStockQuantity(stocks);
   }

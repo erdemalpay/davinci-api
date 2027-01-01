@@ -59,7 +59,7 @@ function buildService(
     updateItemField: jest.fn(async () => ({})),
   };
   const accountingService = {
-    findProductStockByLocation: jest.fn(async (product: string) =>
+    findOnlineStocks: jest.fn(async (product: string) =>
       product in stockByProduct ? [{ quantity: stockByProduct[product] }] : [],
     ),
   };

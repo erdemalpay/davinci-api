@@ -736,11 +736,9 @@ export class TrendyolService {
 
         for (const menuItem of trendyolMenuItems) {
           try {
-            const productStocks =
-              await this.accountingService.findProductStockByLocation(
-                menuItem.matchedProduct,
-                this.OnlineStoreLocation,
-              );
+            const productStocks = await this.accountingService.findOnlineStocks(
+              menuItem.matchedProduct,
+            );
 
             const trendyolProduct = this.findTrendyolProductByBarcode(
               trendyolProducts,
@@ -909,11 +907,9 @@ export class TrendyolService {
 
           if (!trendyolProduct) continue;
 
-          const productStocks =
-            await this.accountingService.findProductStockByLocation(
-              menuItem.matchedProduct,
-              this.OnlineStoreLocation,
-            );
+          const productStocks = await this.accountingService.findOnlineStocks(
+            menuItem.matchedProduct,
+          );
           const totalQuantity = productStocks.reduce(
             (sum, stock) => sum + (stock.quantity || 0),
             0,

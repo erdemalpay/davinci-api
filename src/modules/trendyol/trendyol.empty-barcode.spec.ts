@@ -44,7 +44,7 @@ function buildService() {
     getAllTrendyolItems: jest.fn(async () => MENU_ITEMS),
   };
   const accountingService = {
-    findProductStockByLocation: jest.fn(async (product: string) => [
+    findOnlineStocks: jest.fn(async (product: string) => [
       { quantity: STOCK_BY_PRODUCT[product] },
     ]),
   };

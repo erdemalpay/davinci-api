@@ -35,7 +35,6 @@ export class N11Service {
   private readonly logger = new Logger(N11Service.name);
   private static readonly PRODUCT_PAGE_SIZE = 250;
   private static readonly SKU_BATCH_SIZE = 1000;
-  private readonly OnlineStoreLocation = 6;
 
   constructor(
     private readonly n11Client: N11Client,
@@ -270,9 +269,8 @@ export class N11Service {
   }
 
   private async getStoreStock(matchedProduct: string): Promise<number> {
-    const stocks = await this.accountingService.findProductStockByLocation(
+    const stocks = await this.accountingService.findOnlineStocks(
       matchedProduct,
-      this.OnlineStoreLocation,
     );
     return sumStockQuantity(stocks);
   }

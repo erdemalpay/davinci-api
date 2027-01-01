@@ -10,6 +10,7 @@ import {
 import { InjectModel } from '@nestjs/mongoose';
 import { format } from 'date-fns';
 import { FilterQuery, Model, PipelineStage, UpdateQuery } from 'mongoose';
+import { ONLINE_STOCK_LOCATIONS, sumStockQuantity } from 'src/lib/marketplace';
 import { usernamify } from 'src/utils/usernamify';
 import { ActivityType } from '../activity/activity.dto';
 import { CheckoutService } from '../checkout/checkout.service';
@@ -2114,10 +2115,11 @@ export class AccountingService {
     return stocks;
   }
 
-  async findProductStockByLocation(productId: string, location: number) {
+  // Online kanallara gönderilen stok, bu satırların toplamıdır.
+  async findOnlineStocks(productId: string) {
     const stocks = await this.stockModel.find({
       product: productId,
-      location: location,
+      location: { $in: ONLINE_STOCK_LOCATIONS },
     });
     return stocks;
   }
@@ -2324,8 +2326,11 @@ export class AccountingService {
       if (!menuItem || !menuItem.shopifyId) {
         return;
       }
+      // Online satış depolarının toplamı Shopify'da Neorama Depo'ya yazılır
+      const isOnlineStock = ONLINE_STOCK_LOCATIONS.includes(location);
+      const shopifyLocation = isOnlineStock ? NEORAMA_DEPO_LOCATION : location;
       const foundLocation = await this.locationService.findLocationById(
-        location,
+        shopifyLocation,
       );
       if (!foundLocation.shopifyId) {
         return;
@@ -2349,8 +2354,10 @@ export class AccountingService {
       // when there are pending (committed) Shopify orders.
       await this.shopifyService.setProductAvailableStock(
         variantId,
-        location,
-        quantity,
+        shopifyLocation,
+        isOnlineStock
+          ? sumStockQuantity(await this.findOnlineStocks(productId))
+          : quantity,
       );
     } catch (error) {
       // Log error but don't throw - allow main flow to continue
@@ -2361,11 +2368,7 @@ export class AccountingService {
     }
   }
 
-  async updateTrendyolStock(
-    productId: string,
-    location: number,
-    quantity: number,
-  ) {
+  async updateTrendyolStock(productId: string, location: number) {
     try {
       const menuItem = await this.menuService.findByMatchedProduct(productId);
       if (!menuItem || !menuItem.trendyolBarcode) {
@@ -2379,15 +2382,15 @@ export class AccountingService {
         return;
       }
 
-      // Trendyol için sadece Online Store location'ı (6) geçerli
-      if (location !== 6) {
+      // Trendyol için sadece online satış depoları geçerli
+      if (!ONLINE_STOCK_LOCATIONS.includes(location)) {
         return;
       }
 
       await this.trendyolService.updateProductStock(
         menuItem.trendyolBarcode,
-        location,
-        quantity,
+        NEORAMA_DEPO_LOCATION,
+        sumStockQuantity(await this.findOnlineStocks(productId)),
       );
     } catch (error) {
       // Log error but don't throw - allow main flow to continue
@@ -2400,31 +2403,27 @@ export class AccountingService {
 
   updateExternalStocks(productId: string, location: number, quantity: number) {
     this.updateShopifyStock(productId, location, quantity);
-    this.updateTrendyolStock(productId, location, quantity);
-    this.updateHepsiburadaStock(productId, location, quantity);
-    void this.updateN11Stock(productId, location, quantity);
-    void this.updateIdefixStock(productId, location, quantity);
+    void this.updateTrendyolStock(productId, location);
+    void this.updateHepsiburadaStock(productId, location);
+    void this.updateN11Stock(productId, location);
+    void this.updateIdefixStock(productId, location);
   }
 
-  async updateHepsiburadaStock(
-    productId: string,
-    location: number,
-    quantity: number,
-  ) {
+  async updateHepsiburadaStock(productId: string, location: number) {
     try {
       const menuItem = await this.menuService.findByMatchedProduct(productId);
       if (!menuItem || !menuItem.hepsiBuradaSku) {
         return;
       }
 
-      // Hepsiburada için sadece Online Store location'ı (6) geçerli
-      if (location !== 6) {
+      // Hepsiburada için sadece online satış depoları geçerli
+      if (!ONLINE_STOCK_LOCATIONS.includes(location)) {
         return;
       }
 
       await this.hepsiburadaService.updateStockByHbSku(
         menuItem.hepsiBuradaSku,
-        quantity,
+        sumStockQuantity(await this.findOnlineStocks(productId)),
         menuItem.onlinePrice || menuItem.price || 0,
       );
     } catch (error) {
@@ -2441,19 +2440,22 @@ export class AccountingService {
     }
   }
 
-  async updateN11Stock(productId: string, location: number, quantity: number) {
+  async updateN11Stock(productId: string, location: number) {
     try {
       const menuItem = await this.menuService.findByMatchedProduct(productId);
       if (!menuItem || !menuItem.n11StockCode) {
         return;
       }
 
-      // n11 için sadece Online Store location'ı (6) geçerli
-      if (location !== 6) {
+      // n11 için sadece online satış depoları geçerli
+      if (!ONLINE_STOCK_LOCATIONS.includes(location)) {
         return;
       }
 
-      await this.n11Service.pushStock(menuItem.n11StockCode, quantity);
+      await this.n11Service.pushStock(
+        menuItem.n11StockCode,
+        sumStockQuantity(await this.findOnlineStocks(productId)),
+      );
     } catch (error) {
       this.logger.error(
         `[N11] Error updating n11 stock for product ${productId}, location ${location}: ${error?.message}`,
@@ -2461,26 +2463,22 @@ export class AccountingService {
     }
   }
 
-  async updateIdefixStock(
-    productId: string,
-    location: number,
-    quantity: number,
-  ) {
+  async updateIdefixStock(productId: string, location: number) {
     try {
       const menuItem = await this.menuService.findByMatchedProduct(productId);
       if (!menuItem || !menuItem.idefixBarcode) {
         return;
       }
 
-      // idefix için sadece Online Store location'ı (6) geçerli
-      if (location !== 6) {
+      // idefix için sadece online satış depoları geçerli
+      if (!ONLINE_STOCK_LOCATIONS.includes(location)) {
         return;
       }
 
       // idefix stokla birlikte fiyat ister; fiyat menünün online fiyatıdır.
       await this.idefixService.pushStock(
         menuItem.idefixBarcode,
-        quantity,
+        sumStockQuantity(await this.findOnlineStocks(productId)),
         menuItem.onlinePrice,
       );
     } catch (error) {
@@ -2849,25 +2847,18 @@ export class AccountingService {
         this.updateTrendyolStock(
           createStockDto.product,
           createStockDto.location,
-          newStock.quantity,
         );
       }
       // Hepsiburada kendi stoğunu otomatik düşürmez, her zaman güncellememiz gerekiyor
       this.updateHepsiburadaStock(
         createStockDto.product,
         createStockDto.location,
-        newStock.quantity,
       );
       // n11'e mutlak değer gönderiliyor; n11 kendi stoğunu düşürse de sonuç doğru
-      void this.updateN11Stock(
-        createStockDto.product,
-        createStockDto.location,
-        newStock.quantity,
-      );
+      void this.updateN11Stock(createStockDto.product, createStockDto.location);
       void this.updateIdefixStock(
         createStockDto.product,
         createStockDto.location,
-        newStock.quantity,
       );
     } else {
       const stock = new this.stockModel(stockData);
@@ -2970,24 +2961,17 @@ export class AccountingService {
         this.updateTrendyolStock(
           createStockDto.product,
           createStockDto.location,
-          createStockDto.quantity,
         );
       }
       // Hepsiburada kendi stoğunu otomatik düşürmez, her zaman güncellememiz gerekiyor
       this.updateHepsiburadaStock(
         createStockDto.product,
         createStockDto.location,
-        createStockDto.quantity,
       );
-      void this.updateN11Stock(
-        createStockDto.product,
-        createStockDto.location,
-        createStockDto.quantity,
-      );
+      void this.updateN11Stock(createStockDto.product, createStockDto.location);
       void this.updateIdefixStock(
         createStockDto.product,
         createStockDto.location,
-        createStockDto.quantity,
       );
     }
     if (isEmit) {
@@ -3027,21 +3011,9 @@ export class AccountingService {
     }
     // Hepsiburada'ya final stok değerini direkt gönder
     // TO-DO STAGING-HEPSIBURADA'DA SİPARİŞ OLUŞTURDUĞUMDA HB'nin stoğunun düşmediğini gördüm o yüzden bunu koydum, canlıya çıkınca, sipariş oluşturulduğunda HB'de gerçekleşen stok değişimini tekrar incelememiz gerekiyor.
-    this.updateHepsiburadaStock(
-      updates?.product,
-      updates?.location,
-      updates?.quantity,
-    );
-    void this.updateN11Stock(
-      updates?.product,
-      updates?.location,
-      updates?.quantity,
-    );
-    void this.updateIdefixStock(
-      updates?.product,
-      updates?.location,
-      updates?.quantity,
-    );
+    void this.updateHepsiburadaStock(updates?.product, updates?.location);
+    void this.updateN11Stock(updates?.product, updates?.location);
+    void this.updateIdefixStock(updates?.product, updates?.location);
     this.websocketGateway.emitStockChanged();
   }
 
@@ -3190,12 +3162,12 @@ export class AccountingService {
       }
       // Eğer order Trendyol'dan geliyorsa, Trendyol zaten kendi stoğunu düşürüyor, tekrar update yapma
       if (status !== StockHistoryStatusEnum.TRENDYOLORDERCREATE) {
-        this.updateTrendyolStock(stock.product?._id, stock.location, 0);
+        void this.updateTrendyolStock(stock.product?._id, stock.location);
       }
       // Hepsiburada kendi stoğunu otomatik düşürmez, her zaman güncellememiz gerekiyor
-      this.updateHepsiburadaStock(stock.product?._id, stock.location, 0);
-      void this.updateN11Stock(stock.product?._id, stock.location, 0);
-      void this.updateIdefixStock(stock.product?._id, stock.location, 0);
+      void this.updateHepsiburadaStock(stock.product?._id, stock.location);
+      void this.updateN11Stock(stock.product?._id, stock.location);
+      void this.updateIdefixStock(stock.product?._id, stock.location);
       this.activityService.addActivity(
         user,
         ActivityType.DELETE_STOCK,
@@ -3397,28 +3369,15 @@ export class AccountingService {
       }
       // Eğer order Trendyol'dan geliyorsa, Trendyol zaten kendi stoğunu düşürüyor, tekrar update yapma
       if (consumptStatus !== StockHistoryStatusEnum.TRENDYOLORDERCREATE) {
-        this.updateTrendyolStock(
-          consumptStockDto.product,
-          stock.location,
-          stock.quantity - consumptStockDto.quantity,
-        );
+        void this.updateTrendyolStock(consumptStockDto.product, stock.location);
       }
       // Hepsiburada kendi stoğunu otomatik düşürmez, her zaman güncellememiz gerekiyor
-      this.updateHepsiburadaStock(
+      void this.updateHepsiburadaStock(
         consumptStockDto.product,
         stock.location,
-        stock.quantity - consumptStockDto.quantity,
       );
-      void this.updateN11Stock(
-        consumptStockDto.product,
-        stock.location,
-        stock.quantity - consumptStockDto.quantity,
-      );
-      void this.updateIdefixStock(
-        consumptStockDto.product,
-        stock.location,
-        stock.quantity - consumptStockDto.quantity,
-      );
+      void this.updateN11Stock(consumptStockDto.product, stock.location);
+      void this.updateIdefixStock(consumptStockDto.product, stock.location);
       return stock;
     } else {
       const newStock = await this.createStock(user, {
