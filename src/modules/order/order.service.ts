@@ -6219,6 +6219,11 @@ export class OrderService {
       if (!oldOrder) {
         throw new HttpException('Order not found', HttpStatus.BAD_REQUEST);
       }
+      // Already moved, e.g. sent again from a screen that still shows it at the
+      // old table
+      if (oldOrder.table === transferredTableId) {
+        continue;
+      }
       if (
         oldOrder.paidQuantity > 0 &&
         roundQuantity(oldOrder.paidQuantity + orderItem.selectedQuantity) >
@@ -6243,7 +6248,7 @@ export class OrderService {
           throw new HttpException('Table not found', HttpStatus.BAD_REQUEST);
         }
         oldTable.orders = oldTable.orders.filter(
-          (tableOrder) => tableOrder == oldOrder._id,
+          (tableOrder) => tableOrder.toString() !== oldOrder._id.toString(),
         );
 
         newTable.orders.push(oldOrder._id);
@@ -6259,6 +6264,7 @@ export class OrderService {
             pick(oldTable, ['orders', '_id', 'date', 'location']),
           );
         } catch (error) {
+          this.logger.error('Error in order operation:', error);
           throw new HttpException(
             'Failed to transfer order',
             HttpStatus.INTERNAL_SERVER_ERROR,
@@ -6333,6 +6339,7 @@ export class OrderService {
             pick(newTable, ['orders', '_id', 'date', 'location']),
           );
         } catch (error) {
+          this.logger.error('Error in order operation:', error);
           throw new HttpException(
             'Failed to transfer order',
             HttpStatus.INTERNAL_SERVER_ERROR,
